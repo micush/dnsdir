@@ -44,6 +44,7 @@ A new install has no gateways. Topology is the first page.
 2. Fill in the form:
    - **Group number**: leave the suggestion (1).
    - **Name (optional)**: a label such as "Office DNS".
+   - **VIP FQDN and Anycast FQDN (optional)**: the DNS names for the gateway's shared address and its anycast addresses, such as `dns.example.com`. With DNS registration on (Configure ▸ Settings ▸ DNS) the nodes keep them pointing at those addresses.
    - **IPv4 address / prefix**: the free address with its prefix, for example `192.168.1.53/24`.
    - **Listening interface**: the interface that is on that network (for example `eth0`).
 3. Save. A **circle** appears: that is the gateway. It is amber at first because it has no DNS server yet. Everything you change is saved at once; there is no Apply button.

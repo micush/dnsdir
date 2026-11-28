@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"dnsdir/internal/core"
 )
 
 // Monitor ▸ DNS is the DNS pools of the gateways this node runs.  Every gateway is shown whichever node is picked: for
@@ -100,11 +102,11 @@ func addDNSPools(resp map[string]any, from dnsAnswer, gid int) bool {
 }
 
 // dnsVia fills in the pools of the gateways this node does not run.
-func (s *StatusServer) dnsVia(ctx context.Context, resp map[string]any) map[string]any {
+func (s *StatusServer) DNSVia(ctx context.Context, resp map[string]any) map[string]any {
 	if s.mg == nil || s.mg.cl == nil {
 		return resp
 	}
-	ask := func(n CanvasNode) *dnsAnswer {
+	ask := func(n core.CanvasNode) *dnsAnswer {
 		var out dnsAnswer
 		if body := s.peerBody(n, "dns", "/api/dns?own=1"); body == nil || json.Unmarshal(body, &out) != nil {
 			return nil
@@ -124,7 +126,7 @@ func (s *StatusServer) dnsVia(ctx context.Context, resp map[string]any) map[stri
 		}
 		return false
 	}
-	for _, cg := range s.canvasGroups() {
+	for _, cg := range s.CanvasGroups() {
 		if local(cg.GroupID) {
 			continue
 		}

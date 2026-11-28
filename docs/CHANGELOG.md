@@ -1,5 +1,88 @@
 # Changelog
 
+## [v675] - 2026-11-28 — the Go code is split into packages, and the GUI into one script per page
+
+### Changed
+- **The Go code is now five packages instead of one.** Before, about 150 files (and their tests) were one `package main`, where any file could reach into any other. Now each package imports only the ones below it:
+  - `internal/core`: configuration, the gateway engines, BGP, OSPF, SNMP, LLDP, the DNS service (the front end on UDP, TCP, DoT and DoH, the pools of upstream servers, the cache, block lists, policies, query statistics, server history), the supervisor, certificates and ACME, backups, updates, captures and shared helpers (38,132 lines, 642 tests).
+  - `internal/cluster`: the signed, pinned node channel, joining, the election, shared settings, rolling updates, cache warming and the server history across the nodes (5,949 lines, 62 tests).
+  - `internal/web`: the management GUI, sign-in, sessions and the relay (3,082 lines, 22 tests).
+  - `internal/mcp`: the MCP endpoint, its 34 tools and its listeners on the gateway addresses (1,699 lines, 3 tests).
+  - `main` in `source/`: the CLI, the management layer (`Mgmt`), the status server, alerts and the scheduler (249 tests that need a whole node).
+- **There is no separate collector package.** Serving DNS is what the gateway engines do, and the supervisor drives it, so it lives in `core`, as in AnyTime v238.
+- **Lower packages no longer reach up.** Before the move, each place where lower code used higher code was replaced with an interface or a hook. These are the same as in AnyTime v238, FileDirector v120, FlowDirector v57, LogDirector v52 and Network Director v250, plus one of dnsdir's own:
+  - the cluster uses `ClusterHost`, which `Mgmt` fills in; dnsdir's version also hands over the DNS certificate, the ACME state and a gateway's cache for warming;
+  - the web server uses `WebHost` and `StatusHost`;
+  - the ACME manager uses `ACMEHost`: whether this node is the one that orders, the Scheduler's renewal task, and the certificate of each target;
+  - the layers above hand the cluster what they answer on the cluster port (`Cluster.SetRoutes`; `Mgmt` gives `/cluster/proxy`);
+  - the gateway and anycast uptime bookkeeping moved into the cluster.
+- **MCP has its own endpoint type.** The handler is now `mcpEndpoint` in `internal/mcp`, which attaches itself to the web server with `SetMCP`, instead of a method of the web server. The listeners on the gateway addresses (v674) moved with it. When `mcp_port` is `doh_port`, it hooks onto the DoH listener through `core.McpOnDoH`, as before. Nothing changed for a caller.
+- **How the move was done.** A tool driven by the type checker moved each declaration, exported the 693 names used across packages, and qualified every use. Struct fields that became exported got `json:"-"`, so no JSON reply, config file or cluster message changed.
+- `go:embed` cannot reach above its directory, so `embed.go` in `source/` embeds `webui/` and `VERSION` and hands them down.
+- **The list of API routes that the MCP tool `list_api` shows** is now `core.McpRoutes` in `internal/core/apiroutes.go`. `TestAPIRoutesListed` (in `internal/mcp`; `DNSDIR_UPDATE_ROUTES=1` rewrites it) now reads the routes from every package. The list is the same 144 routes as before.
+- **`webui/app.js` (7,835 lines) is now 24 scripts in `webui/app/`:**
+  - `core.js` holds what every page uses: state, the API, the drawing helpers, the shell and sign-in.
+  - There is one file per page: `dns.js` (Monitor ▸ DNS), `stats.js` (Statistics), `topology.js`, `gateways.js`, `settings.js`, `certificate.js`, `dnscertificate.js`, `acme.js`, `capture.js` and the rest.
+  - `boot.js` comes last.
+  - They are classic scripts sharing one scope, in the same order as before, so nothing runs differently.
+  - The server answers `/app/<name>.js` with the version filled in for the reload-after-upgrade check; `/app.js` is gone.
+- Tests that read the GUI's source (help coverage, hints, the weak-key list) now read the scripts `index.html` loads. The metrics test reads both files named `metrics.go`.
+- CLAUDE.md describes the new layout and how to add a page. It also gets the rule the other products already have: never delete a file in a release, empty it instead. help.js names `app/core.js` where it named `app.js`.
+
+### Emptied (kept, never deleted)
+- 206 `.go` files in `source/` (104 of code, 102 of tests) whose code moved into `internal/` now hold only `package main` and a comment naming where the code went. `webui/app.js` is emptied the same way. They are kept so a tree copied over an older one still builds.
+
+### Verified
+- gofmt, `go build`, `go vet ./...`, `go test -race -count=1 ./...`, `CGO_ENABLED=0 go vet ./...` and `CGO_ENABLED=0 go test ./...`, builds for linux amd64, arm64, arm, 386 and riscv64. The same 978 tests ran before and after the split.
+- `node --check` of every script, plus an eslint pass over the 24 scripts, each seeing what the others declare: no undefined or twice-declared name.
+- **Three real daemons with real PAM**, joined into a cluster, with a gateway on all three:
+  - on a replica, MCP `initialize` and `tools/list` (34 tools) worked, and every tool that needs no argument answered (`update_fetch` failed only because the test host cannot reach GitHub);
+  - `get_node_status` and `get_query_stats` aimed at other nodes worked;
+  - `/mcp` answered on the gateway address on port 443 (its own listener, bound with `IP_FREEBIND` on every node);
+  - an edit of the shared settings saved on a replica reached all three nodes;
+  - a request relayed through `/api/proxy` to another node worked;
+  - `--update-upload` and `--update-push all` of this tree, numbered one higher for the test: the first node built the new layout from source, handed over the primary role, restarted, confirmed it, and answered MCP afterwards. The other two held back as they should, because the test gateway had no reachable DNS servers and so counted as bad.
+- **Chromium, light and dark:** all 24 pages load with no script error, every `/app/` script loads, and the help panel opens.
+
+### Not verified
+- DNS being answered through the VIP. The test host cannot reach any DNS server, so no gateway came up. The DNS code moved but did not change, and its tests ran.
+- The rolling update across all three nodes (held back for the reason above).
+
+## [v674] - 2026-11-28 — MCP answers on the gateway addresses, and the GUI no longer does
+
+### Changed
+- **Every node now also answers MCP on every address its gateways carry:** the VIPs, the further shared addresses and the anycast addresses. The port is 443 by default, set by `mcp_port` in the shared `dns` block (Configure ▸ Monitoring ▸ MCP ▸ Port). A client pointed at `https://VIP/mcp` keeps working when a node is down. FileDirector, FlowDirector, LogDirector, Network Director and AnyTime (v240) already work this way.
+  - Normally each address has a listener of its own that serves `/mcp` and nothing else (the page, the API, `/metrics` and `/dns-query` all answer 404 there). It is bound with `IP_FREEBIND`, so it is ready before an address moves to the node, and follows the configuration every few seconds. A gateway paused on the node, paused everywhere, or not served by the node gets no listener. The access list and keys are the same as before.
+  - `/mcp` on each node's GUI port works as before.
+- **Sharing the DNS-over-HTTPS port.** When `mcp_port` is `doh_port` (both 443, say), there is one listener per address, not two: the DoH listener answers `/mcp` beside `/dns-query`. `/mcp` then answers exactly where and while DoH does, with the DNS certificate. On that listener an `/mcp` request gets the MCP listener's time limits (60 s to read, 90 s to write) instead of a DNS query's 10 s. Switching into sharing frees the port before the DoH listeners start, so DoH never fails to bind. Switching out binds `/mcp`'s own listeners on the next round, once DoH has let go.
+- **DNS never depends on these listeners.** In the other four products MCP is the service, and a node withdraws its anycast addresses when its listener fails. Here, a listener that cannot be bound (the port taken, or the certificate) is logged as an error that says DNS is not affected, and it is shown in red text on the MCP card. The node keeps its VIPs and anycast addresses.
+- **The MCP card lists where `/mcp` answers on the node:** each gateway address (marked "(with DoH)" while shared), then the GUI port. Any address it cannot listen on appears in red text with the reason. The data comes from the new `GET /api/mcp/listeners` route, which can be relayed to another node like the other status routes.
+- **Checks on `dns.mcp_port`:** it must be 1–65535. Set explicitly, it may not be the GUI's port, the DNS port or the DoT port (only `doh_port` may be shared). Left at 443 with the GUI already on 443, the configuration still loads, so an upgrade never fails because of this, and the MCP card says once why the listeners cannot start.
+- **The GUI refuses a connection that arrives on a gateway address.** It closes the connection before TLS. That covers the VIPs, the further shared addresses and the anycast addresses of every gateway in the configuration, paused or not served on the node included. Those addresses face DNS clients, so the sign-in page and the API should not be reachable there. The GUI, its API and `/mcp` on the GUI port are reached on each node's own address.
+- **Upgrade note:** anyone who opened the GUI through a VIP or an anycast address must now use a node's own address. With a bare-port `web.listen` (the default `:53853`) the GUI used to answer on every address the node held, gateway addresses included. If `web.listen` names a gateway address, the log warns at start, before the bind, so the warning also shows on a node that does not hold the address.
+- Help (Configure: MCP, with the new Port field and examples using `https://VIP/mcp`; Configure: Web GUI ▸ Listen address), the CLI help (`mcp_port`, the GUI note), README and CLAUDE.md.
+
+### Verified
+- gofmt, build, `go vet` with and without cgo, all tests with the race detector and without cgo, cross-builds for amd64, arm64, arm, 386 and riscv64, and `node --check` of every GUI script.
+- New tests:
+  - the listeners serve the VIP and the anycast address and nothing but `/mcp`, and close when the gateway is paused on the node;
+  - the GUI on the same port gives one clear failure;
+  - sharing the DoH port: no listener of its own, `/mcp` answered by the DoH handler, and 404 there once no longer shared;
+  - the port checks;
+  - a blocked GUI connection is closed, and every kind of gateway address is refused while the node's own are not;
+  - a real GUI on a bare port answers on 127.0.0.1 and refuses the gateway address 127.0.0.2.
+- **Three daemons, each in its own network namespace, clustered, with the gateway 10.0.0.100/24 and the anycast address 10.9.9.9:**
+  - **Own listeners:** every node listened on both addresses. `initialize`, `list_nodes` and a write (`set_label`, which reached every node) worked through the VIP and the anycast address. `/` and `/dns-query` gave 404 on them, and `/mcp` on the GUI port still answered.
+  - **The GUI** answered on a node's own address and refused the VIP (`/`, `/api/session`) and the anycast address.
+  - **Shared with DoH:** `doh_port` 443 was set through MCP. Every node moved `/mcp` onto its DoH listeners, with one socket per address on port 443. `/mcp` answered on the VIP and the anycast address, and a DNS-over-HTTPS query on the same port got a DNS answer (SERVFAIL: the sandbox has no upstream DNS).
+  - **Switching:** after the fix above, both directions (into and out of sharing) logged no bind error on any node.
+  - **Failover (shared):** the AGC was killed, another node won the election, and `/mcp` on the VIP kept answering.
+  - **A failed listener:** with port 8443 taken on node 1, node 1 logged both addresses as not served (DNS not affected) and kept its gateway role and the VIP. Its MCP card showed both in red text in light and dark Chromium, and in shared mode the card read "(with DoH)".
+  - All 24 pages opened in both themes with a PAM sign-in and no script errors.
+
+### Not verified
+- Anycast over BGP (no BGP peer; the anycast address was put on a node by hand), and DNS answers from real upstream servers.
+
 ## [v673] - 2026-11-26 — BGP: AS Prepend from 0 to 8, and BFD on or off
 
 ### Changed

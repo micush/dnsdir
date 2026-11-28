@@ -2,23 +2,17 @@ package main
 
 import (
 	"errors"
-	"fmt"
+
+	"dnsdir/internal/core"
 )
 
-// NodePauseState is what the Node page and `dnsdir --node-status` show.
-type NodePauseState struct {
-	Paused bool `json:"paused"`
-	// Auto is why the node paused itself (see selfcheck.go); empty when it did not.  Paused is true then too.
-	Auto string `json:"auto,omitempty"`
-}
-
 // NodePauseStatus says whether this node is paused.
-func (m *Mgmt) NodePauseStatus() (NodePauseState, error) {
+func (m *Mgmt) NodePauseStatus() (core.NodePauseState, error) {
 	dc, _, err := m.LiveConfig()
 	if err != nil {
-		return NodePauseState{}, err
+		return core.NodePauseState{}, err
 	}
-	return NodePauseState{Paused: dc.nodePausedNow(), Auto: selfPausedWhy()}, nil
+	return core.NodePauseState{Paused: dc.NodePausedNow(), Auto: core.SelfPausedWhy()}, nil
 }
 
 // NodePause takes this whole node out of service (or puts it back): every gateway
@@ -26,8 +20,8 @@ func (m *Mgmt) NodePauseStatus() (NodePauseState, error) {
 // same as pausing each gateway but in one step and covering gateways added later.
 // The flag is local to the node and is never replicated.
 func (m *Mgmt) NodePause(pause bool, actor string) (string, error) {
-	if selfPauseActive() { // a person takes over from the self-check: resuming tries again at once
-		clearSelfPause()
+	if core.SelfPauseActive() { // a person takes over from the self-check: resuming tries again at once
+		core.ClearSelfPause()
 		if !pause {
 			if dc, _, err := m.LiveConfig(); err == nil && !dc.NodePaused {
 				if m.reloadFn != nil {
@@ -75,7 +69,7 @@ func (m *Mgmt) othersInService() int {
 	if m.othersFn != nil {
 		return m.othersFn()
 	}
-	return m.cl.otherNodesInService()
+	return m.cl.OtherNodesInService()
 }
 
 // lastServerOf names a gateway this node serves that no other member serves, so pausing the node would leave it with nobody.
@@ -88,27 +82,5 @@ func (m *Mgmt) lastServerOf() string {
 	if m.gwFn == nil || m.cl == nil || !m.cl.Enabled() {
 		return ""
 	}
-	return lastServing(m.localGateways(), m.cl.peerGateways())
-}
-
-func lastServing(mine []GwState, peers []peerGateways) string {
-	for _, g := range mine {
-		if !g.Serving {
-			continue
-		}
-		covered := false
-		for _, p := range peers {
-			if p.Down {
-				continue
-			}
-			if !p.Known || p.Serving[g.GroupID] {
-				covered = true // an older node cannot say; assume it serves
-				break
-			}
-		}
-		if !covered {
-			return fmt.Sprintf("this is the only node serving gateway %d, so pausing it would stop that gateway — resume or repair another node that can serve it first; to stop the gateway on purpose, pause the gateway instead", g.GroupID)
-		}
-	}
-	return ""
+	return core.LastServing(m.LocalGateways(), m.cl.PeerGateways())
 }

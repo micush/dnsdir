@@ -8,138 +8,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"dnsdir/internal/cluster"
+	"dnsdir/internal/core"
 )
-
-// The canvas is a picture of the configuration: one circle per gateway group
-// (its shared address), a square under it per DNS server, and a trapezoid under
-// each square per domain that server must answer.  Both the web GUI and the
-// CLI (--canvas) show the same view built here, with the same colours:
-//
-//	ok    green   working
-//	warn  yellow  degraded (works, but something underneath it does not)
-//	bad   red     down
-//	idle  grey    not known yet (not applied, or not probed yet)
-//
-// A blue line from the gateway to a server (in_band) means spread is on and the server is within the
-// band of the fastest one of its own group (with conditional forwarding: the servers for ordinary names, or
-// the servers of a zone), so queries take turns across the blue ones.
-
-type CanvasTest struct {
-	Name   string  `json:"name"`
-	Type   string  `json:"type"`
-	Status string  `json:"status"`
-	Detail string  `json:"detail"`
-	MS     float64 `json:"ms"`
-	Answer string  `json:"answer,omitempty"` // what the server returned, in short
-	Uptime *UpInfo `json:"uptime,omitempty"`
-	Paused string  `json:"paused,omitempty"` // "node" or "all" when this probe domain is paused
-	// Zone is the zone of a list the server serves that this probe domain is in ("" for a probe of ordinary names): it
-	// then says whether the server answers that zone, and a failure takes the server out of that zone only.
-	Zone string `json:"zone,omitempty"`
-}
-
-type CanvasServer struct {
-	Addr   string       `json:"addr"`
-	Name   string       `json:"name,omitempty"` // optional label shown instead of the address
-	Status string       `json:"status"`
-	Detail string       `json:"detail"`
-	MS     float64      `json:"ms"`
-	Rank   int          `json:"rank"`
-	InBand bool         `json:"in_band"` // takes its turn at the front under spread (a blue line)
-	Tests  []CanvasTest `json:"tests"`
-	Uptime *UpInfo      `json:"uptime,omitempty"`
-	Paused string       `json:"paused,omitempty"` // "node" or "all" when the server is paused
-	// Type is "internal" (serves only the zones of its Lists) or "both" (those zones and everything else); empty is a public
-	// server.  Lists are the zone lists it serves (see fwdzones.go).
-	Type  string   `json:"type,omitempty"`
-	Lists []string `json:"lists,omitempty"`
-	// CertName and CertUnchecked: how a tls:// or https:// server's certificate is checked (see ServerStat)
-	CertName      string `json:"cert_name,omitempty"`
-	CertUnchecked bool   `json:"cert_unchecked,omitempty"`
-}
-
-// CanvasFamily is the state of one address family of a gateway (a gateway with
-// both an IPv4 and an IPv6 address runs one engine per family).
-type CanvasFamily struct {
-	AF     string `json:"af"` // v4 | v6
-	VIP    string `json:"vip"`
-	Status string `json:"status"`
-	Detail string `json:"detail"`
-}
-
-type CanvasGateway struct {
-	Name      string         `json:"name"`
-	GroupID   int            `json:"group_id"`
-	Interface string         `json:"interface"`
-	WeakKey   bool           `json:"weak_key,omitempty"` // the gateway's HMAC key is well known or short (gkey.go)
-	VIP4      string         `json:"vip4"`
-	VIP6      string         `json:"vip6"`
-	Anycast   []AnycastState `json:"anycast,omitempty"`
-	Status    string         `json:"status"`
-	Detail    string         `json:"detail"`
-	Families  []CanvasFamily `json:"families"`
-	// Vmac is the last virtual-MAC test on this node (see vmactest.go); absent until one has run.
-	Vmac *VmacResult `json:"vmac,omitempty"`
-	ECS  bool        `json:"ecs"`
-	// LB is the load-balancing settings this gateway runs with; LBOwn says they are its own rather than Settings'.
-	LB      LBConfig       `json:"lb"`
-	LBOwn   bool           `json:"lb_own"`
-	Servers []CanvasServer `json:"servers"`
-	// Fallback are the servers used only while every one of Servers is down; UsingFallback says they are in use now.
-	Fallback      []string `json:"fallback"`
-	UsingFallback bool     `json:"using_fallback,omitempty"`
-	// FallbackCheck is each fallback server's latest check, by address (fallbackcheck.go); one not checked yet is missing.
-	FallbackCheck map[string]*FallbackCheck `json:"fallback_check,omitempty"`
-	Members       []CanvasMember            `json:"members"`
-	Paused        bool                      `json:"paused"`
-	// NodePaused says the pause comes from the whole node being paused, not from this gateway.
-	NodePaused bool `json:"node_paused,omitempty"`
-	// PausedScope says where this gateway is paused by its own setting: "all" (every node) or "node" (this one).
-	PausedScope string `json:"paused_scope,omitempty"`
-	// Excluded says this node has been removed from the gateway (shared setting); ExcludedNodes lists the node IDs removed.
-	// ClusterStatus / ClusterDetail are the gateway's state for the whole cluster, from its nodes (the sidebar's dot): the same
-	// whichever node is asked.  Absent without a cluster, where Status is it.
-	ClusterStatus string `json:"cluster_status,omitempty"`
-	ClusterDetail string `json:"cluster_detail,omitempty"`
-	// ClusterUpSec is how long the gateway has been served without a break by the cluster as a whole (see clusterUpSec).
-	ClusterUpSec int64 `json:"cluster_up_sec,omitempty"`
-	// Via names the node whose picture of the gateway this is, when this node does not serve it itself (see viaServing).
-	Via           string   `json:"via,omitempty"`
-	ViaAddr       string   `json:"via_addr,omitempty"`
-	Excluded      bool     `json:"excluded,omitempty"`
-	ExcludedNodes []string `json:"excluded_nodes,omitempty"`
-	Uptime        *UpInfo  `json:"uptime,omitempty"`
-	// Nodes are the cluster's nodes and how each stands for this gateway (empty without a cluster); this node first.
-	Nodes []CanvasNode `json:"nodes,omitempty"`
-	// FwdWarn are the problems with conditional forwarding on this gateway: zone lists no server here serves, so their zones
-	// go to the general servers.
-	FwdWarn []string `json:"fwd_warn,omitempty"`
-	// Protocols are what clients can ask this gateway over, with the port: "DNS 53" always (UDP and TCP), "DoT 853"
-	// and "DoH 443" when those ports are set.
-	Protocols []string `json:"protocols"`
-}
-
-// CanvasMember is one cluster node currently serving the gateway: it holds an
-// address-forwarding slot (AFN) and is still sending hellos.
-type CanvasMember struct {
-	// ViaLocal marks the entry of the node whose picture this is, in a gateway the signed-in node does not serve (Local is
-	// cleared there, as it would point at the signed-in node)
-	ViaLocal bool   `json:"via_local,omitempty"`
-	IP       string `json:"ip"`
-	Local    bool   `json:"local"`
-	AGC      bool   `json:"agc"`
-	// AGCAFs is the address families this node is the controller for ("v4", "v6" or "v4+v6"), empty when it is not.  A
-	// dual-stack gateway elects its controllers separately, so they may be two nodes.
-	AGCAFs string `json:"agc_afs,omitempty"`
-	AfnID  int    `json:"afn_id"`
-	Weight int    `json:"weight"`
-	AFs    string `json:"afs"`
-}
 
 // membersOf lists the nodes serving group gid, one entry per node even when
 // both address families are running.
-func membersOf(rows []SnapshotRow, gid int) []CanvasMember {
-	out := []CanvasMember{}
+func membersOf(rows []core.SnapshotRow, gid int) []core.CanvasMember {
+	out := []core.CanvasMember{}
 	idx := map[string]int{}
 	for _, r := range rows {
 		if r.GroupID != gid || r.AfnID == 0 || r.State == "expired" || r.PeerIP == "" {
@@ -149,7 +26,7 @@ func membersOf(rows []SnapshotRow, gid int) []CanvasMember {
 		if !ok {
 			i = len(out)
 			idx[r.PeerIP] = i
-			out = append(out, CanvasMember{IP: r.PeerIP, Local: r.Local, AfnID: r.AfnID, Weight: r.Weight})
+			out = append(out, core.CanvasMember{IP: r.PeerIP, Local: r.Local, AfnID: r.AfnID, Weight: r.Weight})
 		}
 		if out[i].AFs != "" {
 			out[i].AFs += "+"
@@ -171,12 +48,12 @@ func membersOf(rows []SnapshotRow, gid int) []CanvasMember {
 // address), and a node's IPv6 gateway address is a different (link-local) address from its IPv4 one, so on a
 // dual-stack gateway every node would otherwise be counted twice.  names maps node addresses to node names (ipNames);
 // an address it does not know stays an entry of its own.
-func mergeMembersByNode(groups []CanvasGateway, names map[string]string) {
+func mergeMembersByNode(groups []core.CanvasGateway, names map[string]string) {
 	for i := range groups {
-		var out []CanvasMember
+		var out []core.CanvasMember
 		at := map[string]int{}
 		for _, m := range groups[i].Members {
-			key := names[normIP(m.IP)]
+			key := names[core.NormIP(m.IP)]
 			if key == "" {
 				out = append(out, m)
 				continue
@@ -191,7 +68,7 @@ func mergeMembersByNode(groups []CanvasGateway, names map[string]string) {
 			o.Local = o.Local || m.Local
 			o.AGC = o.AGC || m.AGC
 			for _, af := range strings.Split(m.AGCAFs, "+") {
-				if af != "" && !containsStr(strings.Split(o.AGCAFs, "+"), af) {
+				if af != "" && !core.ContainsStr(strings.Split(o.AGCAFs, "+"), af) {
 					if o.AGCAFs != "" {
 						o.AGCAFs += "+"
 					}
@@ -199,7 +76,7 @@ func mergeMembersByNode(groups []CanvasGateway, names map[string]string) {
 				}
 			}
 			for _, af := range strings.Split(m.AFs, "+") {
-				if af != "" && !containsStr(strings.Split(o.AFs, "+"), af) {
+				if af != "" && !core.ContainsStr(strings.Split(o.AFs, "+"), af) {
 					o.AFs += "+" + af
 				}
 			}
@@ -208,14 +85,14 @@ func mergeMembersByNode(groups []CanvasGateway, names map[string]string) {
 			}
 		}
 		if out == nil {
-			out = []CanvasMember{}
+			out = []core.CanvasMember{}
 		}
 		groups[i].Members = out
 	}
 }
 
 // gatewayProtocols lists what clients can ask a gateway over (CanvasGateway.Protocols).
-func gatewayProtocols(c DNSConfig) []string {
+func gatewayProtocols(c core.DNSConfig) []string {
 	out := []string{"DNS " + strconv.Itoa(c.ListenPort)}
 	if c.DoTPort > 0 {
 		out = append(out, "DoT "+strconv.Itoa(c.DoTPort))
@@ -228,18 +105,18 @@ func gatewayProtocols(c DNSConfig) []string {
 
 // buildCanvas combines the running configuration with what the engines and
 // the probe pools currently report.
-func buildCanvas(dc *DaemonConfig, rows []SnapshotRow, pools []poolInfo) []CanvasGateway {
-	out := make([]CanvasGateway, 0, len(dc.Groups))
+func buildCanvas(dc *core.DaemonConfig, rows []core.SnapshotRow, pools []core.PoolInfo) []core.CanvasGateway {
+	out := make([]core.CanvasGateway, 0, len(dc.Groups))
 	for i := range dc.Groups {
 		g := &dc.Groups[i]
-		cg := CanvasGateway{Name: g.Name, GroupID: g.GroupID, Interface: g.Interface, VIP4: g.VIP4, VIP6: g.VIP6,
-			Servers: []CanvasServer{}, Fallback: []string{}, Families: []CanvasFamily{}, Members: membersOf(rows, g.GroupID), Paused: g.Paused, NodePaused: dc.nodePausedNow(), ExcludedNodes: append([]string(nil), g.ExcludedNodes...), WeakKey: isWeakKey(g.Key)}
+		cg := core.CanvasGateway{Name: g.Name, GroupID: g.GroupID, Interface: g.Interface, VIP4: g.VIP4, VIP6: g.VIP6,
+			Servers: []core.CanvasServer{}, Fallback: []string{}, Families: []core.CanvasFamily{}, Members: membersOf(rows, g.GroupID), Paused: g.Paused, NodePaused: dc.NodePausedNow(), ExcludedNodes: append([]string(nil), g.ExcludedNodes...), WeakKey: core.IsWeakKey(g.Key)}
 
-		stats := map[string]ServerStat{}
-		var cfg DNSConfig
+		stats := map[string]core.ServerStat{}
+		var cfg core.DNSConfig
 		{
 			var key int
-			key, cfg = dc.poolFor(g)
+			key, cfg = dc.PoolFor(g)
 			cg.Protocols = gatewayProtocols(cfg)
 			for _, p := range pools {
 				if p.Key == key {
@@ -249,22 +126,22 @@ func buildCanvas(dc *DaemonConfig, rows []SnapshotRow, pools []poolInfo) []Canva
 				}
 			}
 			for _, addr := range cfg.Servers {
-				cs := CanvasServer{Addr: addr, Name: cfg.ServerNames[addr], Tests: []CanvasTest{}}
-				if t := cfg.tlsFor(addr); isTLSServer(addr) {
-					cs.CertName, cs.CertUnchecked = t.name, t.insecure
+				cs := core.CanvasServer{Addr: addr, Name: cfg.ServerNames[addr], Tests: []core.CanvasTest{}}
+				if t := cfg.TlsFor(addr); core.IsTLSServer(addr) {
+					cs.CertName, cs.CertUnchecked = t.Name, t.Insecure
 				}
 				if f, ok := cfg.ServerForward[addr]; ok && len(f.Lists) > 0 {
-					cs.Type, cs.Lists = f.fwdType(), append([]string(nil), f.Lists...)
-					if cs.Type == fwdPublic {
+					cs.Type, cs.Lists = f.FwdType(), append([]string(nil), f.Lists...)
+					if cs.Type == core.FwdPublic {
 						cs.Type = ""
 					}
 				}
 				st, probed := stats[addr]
 				switch {
-				case cfg.isPaused(addr):
-					cs.Paused = cfg.serverPausedScope(addr)
+				case cfg.IsPaused(addr):
+					cs.Paused = cfg.ServerPausedScope(addr)
 					cs.Status, cs.Detail = "paused", "paused on "+pausedWhere(cs.Paused)+" — not queried until resumed"
-				case cfg.allQueriesPaused(addr):
+				case cfg.AllQueriesPaused(addr):
 					cs.Status, cs.Detail = "bad", "every probe domain is paused, so the server counts as down — not queried until one is resumed"
 				case !probed || (st.LastProbeAgo == 0 && len(st.Tests) == 0):
 					cs.Status, cs.Detail = "idle", "waiting for the first probe"
@@ -272,7 +149,7 @@ func buildCanvas(dc *DaemonConfig, rows []SnapshotRow, pools []poolInfo) []Canva
 						cs.Detail = "gateway paused on this node — not probed"
 					}
 				case !st.Healthy:
-					cs.Status, cs.Detail = "bad", orDefault(st.LastError, "not answering")
+					cs.Status, cs.Detail = "bad", core.OrDefault(st.LastError, "not answering")
 				default:
 					bad := 0
 					for _, t := range st.Tests {
@@ -290,18 +167,18 @@ func buildCanvas(dc *DaemonConfig, rows []SnapshotRow, pools []poolInfo) []Canva
 						cs.Status, cs.Detail = "ok", fmt.Sprintf("healthy, %.2f ms", st.EWMAMS)
 					}
 				}
-				if np, nt := cfg.pausedQueryCount(addr); cs.Status == "ok" && nt > 1 && nt-np == 1 {
+				if np, nt := cfg.PausedQueryCount(addr); cs.Status == "ok" && nt > 1 && nt-np == 1 {
 					cs.Status, cs.Detail = "warn", fmt.Sprintf("only one probe domain is active (%d paused), so a failure elsewhere would not be noticed", np)
 				}
-				zset := cfg.serverZones(addr)
-				for _, q := range cfg.queriesFor(addr) {
-					ct := CanvasTest{Name: q.Name, Type: q.Type, Status: "idle", Detail: "not tested yet", Zone: zoneOfName(zset, q.Name)}
+				zset := cfg.ServerZones(addr)
+				for _, q := range cfg.QueriesFor(addr) {
+					ct := core.CanvasTest{Name: q.Name, Type: q.Type, Status: "idle", Detail: "not tested yet", Zone: core.ZoneOfName(zset, q.Name)}
 					if cs.Status == "paused" {
 						ct.Status, ct.Detail = "paused", "server paused"
 						cs.Tests = append(cs.Tests, ct)
 						continue
 					}
-					if sc := cfg.queryPausedScope(addr, q); sc != "" {
+					if sc := cfg.QueryPausedScope(addr, q); sc != "" {
 						ct.Paused = sc
 						ct.Status, ct.Detail = "paused", "paused on "+pausedWhere(sc)+" — not asked until resumed"
 						cs.Tests = append(cs.Tests, ct)
@@ -314,7 +191,7 @@ func buildCanvas(dc *DaemonConfig, rows []SnapshotRow, pools []poolInfo) []Canva
 							if t.OK {
 								ct.Status, ct.Detail = "ok", fmt.Sprintf("answered in %.2f ms", t.MS)
 							} else {
-								ct.Status, ct.Detail = "bad", orDefault(t.Error, "failed")
+								ct.Status, ct.Detail = "bad", core.OrDefault(t.Error, "failed")
 							}
 						}
 					}
@@ -332,7 +209,7 @@ func buildCanvas(dc *DaemonConfig, rows []SnapshotRow, pools []poolInfo) []Canva
 			}
 			if st, ok := stats[addr]; ok && st.Check != nil {
 				if cg.FallbackCheck == nil {
-					cg.FallbackCheck = map[string]*FallbackCheck{}
+					cg.FallbackCheck = map[string]*core.FallbackCheck{}
 				}
 				cg.FallbackCheck[addr] = st.Check
 			}
@@ -341,7 +218,7 @@ func buildCanvas(dc *DaemonConfig, rows []SnapshotRow, pools []poolInfo) []Canva
 		anyHealthy, anyDown, nPaused, nUsable := false, false, 0, 0
 		generalN, generalUp := 0, 0 // the servers that answer ordinary names (not zones only), and those of them in use
 		for _, s := range cg.Servers {
-			if s.Type != fwdInternal {
+			if s.Type != core.FwdInternal {
 				generalN++
 				if s.Status == "ok" || s.Status == "warn" {
 					generalUp++
@@ -380,7 +257,7 @@ func buildCanvas(dc *DaemonConfig, rows []SnapshotRow, pools []poolInfo) []Canva
 					answering = true
 				}
 			}
-			cf := CanvasFamily{AF: f.af, VIP: f.vip}
+			cf := core.CanvasFamily{AF: f.af, VIP: f.vip}
 			switch {
 			case !running:
 				cf.Status, cf.Detail = "idle", "not running"
@@ -411,13 +288,13 @@ func buildCanvas(dc *DaemonConfig, rows []SnapshotRow, pools []poolInfo) []Canva
 		cg.Status, cg.Detail = combineFamilies(cg.Families)
 		if g.Paused {
 			cg.Status, cg.Detail = "paused", "Paused on this node — it is not serving; the other nodes carry on"
-			if dc.nodePausedNow() {
+			if dc.NodePausedNow() {
 				cg.Detail = "This node is paused — it is not serving; the other nodes carry on"
 			}
 			if g.PausedAll {
 				cg.PausedScope = "all"
 				cg.Detail = "Paused on all nodes — none of them serves it until it is resumed"
-			} else if !dc.nodePausedNow() {
+			} else if !dc.NodePausedNow() {
 				cg.PausedScope = "node"
 			}
 			for i := range cg.Families {
@@ -431,11 +308,11 @@ func buildCanvas(dc *DaemonConfig, rows []SnapshotRow, pools []poolInfo) []Canva
 				}
 			}
 		}
-		cg.FwdWarn = fwdWarnings(cfg)
+		cg.FwdWarn = core.FwdWarnings(cfg)
 		cg.ECS = cfg.ECS
-		cg.LB = cfg.lbValues()
+		cg.LB = cfg.LbValues()
 		if g.DNS != nil {
-			_, cg.LBOwn = g.DNS.ownLB()
+			_, cg.LBOwn = g.DNS.OwnLB()
 		}
 		out = append(out, cg)
 	}
@@ -446,7 +323,7 @@ func buildCanvas(dc *DaemonConfig, rows []SnapshotRow, pools []poolInfo) []Canva
 // combineFamilies folds the per-family states into the gateway's own: the worst
 // one wins, and a family that is not running while the other is counts as
 // degraded.  The detail names the family when there is more than one.
-func combineFamilies(fs []CanvasFamily) (status, detail string) {
+func combineFamilies(fs []core.CanvasFamily) (status, detail string) {
 	if len(fs) == 0 {
 		return "idle", "no address"
 	}
@@ -481,33 +358,26 @@ func combineFamilies(fs []CanvasFamily) (status, detail string) {
 	return worst, strings.Join(parts, "; ")
 }
 
-// config returns the supervisor's current configuration.
-func (s *Supervisor) config() *DaemonConfig {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.dc
-}
-
 // canvasGroups is the picture as the GUI and CLI show it, with the uptimes noted.
-func (s *StatusServer) canvasGroups() []CanvasGateway {
-	groups := buildCanvas(s.sup.config(), s.snapshot(), s.sup.poolList())
-	markWarming(groups, s.sup.warmingGroups())
-	markOffnet(groups, s.sup.offnetGroups())
-	cfg := s.sup.config()
+func (s *StatusServer) CanvasGroups() []core.CanvasGateway {
+	groups := buildCanvas(s.sup.Config(), s.Snapshot(), s.sup.PoolList())
+	markWarming(groups, s.sup.WarmingGroups())
+	markOffnet(groups, s.sup.OffnetGroups())
+	cfg := s.sup.Config()
 	real := map[int]bool{}
 	for _, g := range cfg.Groups {
 		real[g.GroupID] = g.RealMACs
 	}
-	markVmac(groups, real)
+	core.MarkVmac(groups, real)
 	s.markAnycast(groups)
 	s.markNodes(groups)
-	mergeMembersByNode(groups, s.ipNames())
-	s.up.annotate(groups, time.Now())
-	storeAnycastLocal(groups)
+	mergeMembersByNode(groups, s.IPNames())
+	s.up.Annotate(groups, time.Now())
+	cluster.StoreAnycastLocal(groups)
 	if s.mg != nil {
 		for i := range groups {
 			for j := range groups[i].Anycast {
-				groups[i].Anycast[j].ClusterUpSec = s.mg.anyUpSeconds(groups[i].Anycast[j].Addr)
+				groups[i].Anycast[j].ClusterUpSec = s.mg.cl.AnyUpSeconds(groups[i].Anycast[j].Addr)
 			}
 		}
 	}
@@ -515,13 +385,13 @@ func (s *StatusServer) canvasGroups() []CanvasGateway {
 }
 
 func (s *StatusServer) canvasView() map[string]any {
-	return map[string]any{"ok": true, "data": s.canvasGroups()}
+	return map[string]any{"ok": true, "data": s.CanvasGroups()}
 }
 
 // markAnycast lists each gateway's anycast addresses and whether this node
 // announces them now.
-func (s *StatusServer) markAnycast(groups []CanvasGateway) {
-	cfg := s.sup.config()
+func (s *StatusServer) markAnycast(groups []core.CanvasGateway) {
+	cfg := s.sup.Config()
 	for i := range groups {
 		st := s.sup.AnycastStates(groups[i].GroupID)
 		if st == nil {
@@ -530,27 +400,27 @@ func (s *StatusServer) markAnycast(groups []CanvasGateway) {
 					continue
 				}
 				why := "gateway not running on this node"
-				paused := g.pausedAnycast()
+				paused := g.PausedAnycast()
 				for _, a := range g.ExtraVIPs {
-					st = append(st, AnycastState{Addr: a, Reason: why, Paused: paused[a]})
+					st = append(st, core.AnycastState{Addr: a, Reason: why, Paused: paused[a]})
 				}
 			}
 		}
 		switch {
 		case cfg.BGP.Active() || cfg.OSPF.Active():
-			var bp []BGPPeer
+			var bp []core.BGPPeer
 			var bok bool
 			if cfg.BGP.Active() {
-				bp, bok = liveBGPPeers()
+				bp, bok = core.LiveBGPPeers()
 			}
-			var op []OSPFPeer
+			var op []core.OSPFPeer
 			var ook bool
 			if cfg.OSPF.Active() {
-				op, ook = liveOSPFPeers()
+				op, ook = core.LiveOSPFPeers()
 			}
 			for j := range st {
 				if st[j].Up && st[j].Paused == "" {
-					st[j].Status, st[j].Detail, st[j].BGP = anycastRouteStatus(cfg, st[j].Addr, bp, bok, op, ook)
+					st[j].Status, st[j].Detail, st[j].BGP = core.AnycastRouteStatus(cfg, st[j].Addr, bp, bok, op, ook)
 				}
 			}
 		case cfg.BGP.Configured() || cfg.OSPF.Configured(): // routing is disabled here (Operate ▸ Anycast): nothing is announced
@@ -570,7 +440,7 @@ func (s *StatusServer) markAnycast(groups []CanvasGateway) {
 
 // markWarming shows the gateways this node is holding back until their DNS
 // servers answer, instead of an alarming "not running".
-func markWarming(groups []CanvasGateway, warming map[int]bool) {
+func markWarming(groups []core.CanvasGateway, warming map[int]bool) {
 	const why = "starting — waiting for the DNS servers to answer before this node serves; the other nodes carry on"
 	for i := range groups {
 		if !warming[groups[i].GroupID] {
@@ -585,7 +455,7 @@ func markWarming(groups []CanvasGateway, warming map[int]bool) {
 
 // markOffnet shows the gateways this node does not run because it has no address
 // in their subnet: grey, with the reason.  The other members are unaffected.
-func markOffnet(groups []CanvasGateway, off map[int]string) {
+func markOffnet(groups []core.CanvasGateway, off map[int]string) {
 	for i := range groups {
 		why, ok := off[groups[i].GroupID]
 		if !ok {
@@ -599,54 +469,6 @@ func markOffnet(groups []CanvasGateway, off map[int]string) {
 	}
 }
 
-// ── editing (CLI: --canvas-add / --canvas-del) ───────────────────────────────
-
-type canvasEdit struct {
-	Action string `json:"action"` // add | del | set | pause | resume | move
-	Kind   string `json:"kind"`   // gateway | server | domain
-	Group  int    `json:"group"`
-	VIP    string `json:"vip"`  // IPv4 (or IPv6) address/prefix
-	VIP6   string `json:"vip6"` // IPv6 address/prefix
-	ECS    string `json:"ecs"`  // on | off | "" (unchanged)
-	// RealMACs on | off | "" (unchanged): the gateway runs without virtual MACs on every node (a shared setting)
-	RealMACs string `json:"real_macs"`
-	ECSv4    int    `json:"ecs_v4"`
-	ECSv6    int    `json:"ecs_v6"`
-	// load balancing of the gateway's own pool: any of these makes the gateway use its own values (starting from what
-	// it uses now); LB "settings" goes back to following Settings
-	LB            string  `json:"lb"`
-	Spread        string  `json:"spread"` // on | off | "" (unchanged)
-	SpreadBand    int     `json:"spread_band"`
-	DownPercent   int     `json:"down_percent"`
-	FailThreshold int     `json:"fail_threshold"`
-	MaxAttempts   int     `json:"max_attempts"`
-	LatencyAlpha  float64 `json:"latency_alpha"`
-	Interface     string  `json:"interface"`
-	Label         string  `json:"label"`   // gateway or server name; "-" clears it
-	Anycast       string  `json:"anycast"` // anycast addresses, comma separated; "-" clears them
-	Address       string  `json:"address"` // one anycast address (--canvas-add|del|pause|resume anycast)
-	Scope         string  `json:"scope"`   // pausing an anycast address: node (this one) or all (every node)
-	Server        string  `json:"server"`
-	Name          string  `json:"name"`
-	Type          string  `json:"type"`
-	Pos           int     `json:"pos"` // --canvas-move: the new place in the list, 1 = first
-	// ServerType (public | internal | both) and Lists (zone list names, comma separated, "-" for none) set what a server
-	// serves in conditional forwarding (see fwdzones.go); empty leaves it as it is.
-	ServerType string `json:"server_type"`
-	Lists      string `json:"lists"`
-	// Cert is how a tls:// or https:// server's certificate is checked: "check" (the normal check), "none" (not
-	// checked), or a host name to check it against; empty leaves it as it is (servertls.go).
-	Cert string `json:"cert"`
-	// Node names a cluster node for --canvas-add|del node: its address, host name or node ID.  CanvasEdit turns it into
-	// nodeID and lists the cluster's node IDs in members, so the last member cannot be removed.
-	Node string `json:"node"`
-	// NewName and NewType are what a domain test becomes ("set domain"): the name, the record type, or both.
-	NewName string `json:"new_name"`
-	NewType string `json:"new_type"`
-	nodeID  string
-	members string // the cluster's node IDs, comma separated (a slice would make canvasEdit incomparable)
-}
-
 // errNoChange: the edit asks for what is already so; nothing is saved.
 var errNoChange = errors.New("nothing to change")
 
@@ -658,9 +480,9 @@ func shortID(id string) string {
 }
 
 // lastServerInService reports whether addr is the only server of d that is not paused (on every node or on this one).
-func lastServerInService(d *DNSConfig, pausedHere []string, addr string) bool {
+func lastServerInService(d *core.DNSConfig, pausedHere []string, addr string) bool {
 	for _, sv := range d.Servers {
-		if sv != addr && !containsStr(d.PausedServers, sv) && !containsStr(pausedHere, sv) {
+		if sv != addr && !core.ContainsStr(d.PausedServers, sv) && !core.ContainsStr(pausedHere, sv) {
 			return false
 		}
 	}
@@ -684,7 +506,7 @@ func moveTo[T any](list []T, from, to int) []T {
 
 // setVIPs assigns the shared addresses: vip may be IPv4 or IPv6, vip6 is IPv6.
 // An empty argument leaves that family as it is.
-func setVIPs(g *GroupConfig, vip, vip6 string) {
+func setVIPs(g *core.GroupConfig, vip, vip6 string) {
 	for _, v := range []string{vip, vip6} {
 		if v == "" {
 			continue
@@ -705,7 +527,7 @@ func parseAnycastList(v string) ([]string, error) {
 	}
 	var out []string
 	for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' }) {
-		n, err := normalizeAnycast(f)
+		n, err := core.NormalizeAnycast(f)
 		if err != nil {
 			return nil, err
 		}
@@ -715,7 +537,7 @@ func parseAnycastList(v string) ([]string, error) {
 }
 
 // setECS applies --ecs on|off and the prefix lengths to the group's own pool.
-func setECS(dc *DaemonConfig, g *GroupConfig, e canvasEdit) (string, error) {
+func setECS(dc *core.DaemonConfig, g *core.GroupConfig, e core.CanvasEdit) (string, error) {
 	if e.ECS == "" && e.ECSv4 == 0 && e.ECSv6 == 0 {
 		return "", nil
 	}
@@ -729,7 +551,7 @@ func setECS(dc *DaemonConfig, g *GroupConfig, e canvasEdit) (string, error) {
 		d = g.DNS
 	}
 	if d.ServerQueries == nil {
-		d.ServerQueries = map[string][]DNSQuery{}
+		d.ServerQueries = map[string][]core.DNSQuery{}
 	}
 	var parts []string
 	if e.ECS != "" {
@@ -749,7 +571,7 @@ func setECS(dc *DaemonConfig, g *GroupConfig, e canvasEdit) (string, error) {
 
 // setLB applies --spread, --spread-band, --down-percent, --fail-threshold, --max-attempts, --latency-alpha (the gateway
 // then uses its own values, starting from the ones it uses now) or --lb settings (back to following Settings).
-func setLB(dc *DaemonConfig, g *GroupConfig, e canvasEdit) (string, error) {
+func setLB(dc *core.DaemonConfig, g *core.GroupConfig, e core.CanvasEdit) (string, error) {
 	have := e.Spread != "" || e.SpreadBand != 0 || e.DownPercent != 0 || e.FailThreshold != 0 || e.MaxAttempts != 0 || e.LatencyAlpha != 0
 	if e.LB != "" && e.LB != "settings" {
 		return "", errors.New("--lb must be settings (to follow Settings again); giving any load-balancing value makes the gateway use its own")
@@ -766,15 +588,15 @@ func setLB(dc *DaemonConfig, g *GroupConfig, e canvasEdit) (string, error) {
 		}
 		if g.DNS != nil {
 			g.DNS.LB = nil
-			def := defaultDNS()
-			g.DNS.setLBValues(def.lbValues()) // so an old pool at other values does not count as its own
+			def := core.DefaultDNS()
+			g.DNS.SetLBValues(def.LbValues()) // so an old pool at other values does not count as its own
 		}
 		return "load balancing follows Settings", nil
 	}
 	d := ownDNS(dc, g)
-	cur, own := d.ownLB()
+	cur, own := d.OwnLB()
 	if !own {
-		cur = dc.DNS.lbValues()
+		cur = dc.DNS.LbValues()
 	}
 	var parts []string
 	if e.Spread != "" {
@@ -801,7 +623,7 @@ func setLB(dc *DaemonConfig, g *GroupConfig, e canvasEdit) (string, error) {
 		cur.LatencyAlpha = e.LatencyAlpha
 		parts = append(parts, fmt.Sprintf("latency smoothing %g", e.LatencyAlpha))
 	}
-	if err := cur.validate(); err != nil {
+	if err := cur.Validate(); err != nil {
 		return "", err
 	}
 	d.LB = &cur
@@ -810,23 +632,23 @@ func setLB(dc *DaemonConfig, g *GroupConfig, e canvasEdit) (string, error) {
 
 // ownPoolFrom is the start of a gateway's own pool: a copy of the shared one, with the load-balancing values back at
 // their defaults, so the gateway keeps following Settings for them until it is given its own.
-func ownPoolFrom(shared DNSConfig) DNSConfig {
-	c := cloneDNS(shared)
+func ownPoolFrom(shared core.DNSConfig) core.DNSConfig {
+	c := cluster.CloneDNS(shared)
 	c.Schedule = nil
 	c.LB = nil
-	c.setLBValues(defaultDNS().lbValues())
+	c.SetLBValues(core.DefaultDNS().LbValues())
 	return c
 }
 
 // ownDNS makes sure the group has its own DNS pool, copying the shared one the
 // first time.
-func ownDNS(dc *DaemonConfig, g *GroupConfig) *DNSConfig {
+func ownDNS(dc *core.DaemonConfig, g *core.GroupConfig) *core.DNSConfig {
 	if g.DNS == nil {
 		c := ownPoolFrom(dc.DNS)
 		g.DNS = &c
 	}
 	if g.DNS.ServerQueries == nil {
-		g.DNS.ServerQueries = map[string][]DNSQuery{}
+		g.DNS.ServerQueries = map[string][]core.DNSQuery{}
 	}
 	g.DNSProxy = true
 	return g.DNS
@@ -834,7 +656,7 @@ func ownDNS(dc *DaemonConfig, g *GroupConfig) *DNSConfig {
 
 // defaultTopologyServers are the public resolvers every newly created gateway starts with, as address -> name.  The
 // server is the IP address (so nothing has to be resolved before DNS works) and the host name is its label.  The web
-// page's "New gateway" form keeps the same list in app.js, DEFAULT_SERVERS.  They can be removed afterwards.
+// page's "New gateway" form keeps the same list in webui/app/topology.js, DEFAULT_SERVERS.  They can be removed afterwards.
 var defaultTopologyServers = []struct{ Addr, Name string }{
 	{"8.8.8.8", "dns.google"},
 	{"1.1.1.1", "one.one.one.one"},
@@ -847,26 +669,26 @@ var defaultTopologyDomains = []string{"google.com", "amazon.com"}
 
 // addDefaultServers adds defaultTopologyServers to d (each tested with defaultTopologyDomains, type A), skipping any already there,
 // and returns the ones it added.
-func addDefaultServers(d *DNSConfig) []string {
+func addDefaultServers(d *core.DNSConfig) []string {
 	if d.ServerQueries == nil {
-		d.ServerQueries = map[string][]DNSQuery{}
+		d.ServerQueries = map[string][]core.DNSQuery{}
 	}
 	have := map[string]bool{}
 	for _, s := range d.Servers {
-		if n, err := normalizeServer(s); err == nil {
+		if n, err := core.NormalizeServer(s); err == nil {
 			have[n] = true
 		}
 	}
 	var added []string
 	for _, ds := range defaultTopologyServers {
-		n, err := normalizeServer(ds.Addr)
+		n, err := core.NormalizeServer(ds.Addr)
 		if err != nil || have[n] {
 			continue
 		}
 		d.Servers = append(d.Servers, n)
-		qs := []DNSQuery{}
+		qs := []core.DNSQuery{}
 		for _, dom := range defaultTopologyDomains {
-			qs = append(qs, DNSQuery{Name: dom, Type: "A"})
+			qs = append(qs, core.DNSQuery{Name: dom, Type: "A"})
 		}
 		d.ServerQueries[n] = qs
 		if d.ServerNames[n] == "" {
@@ -887,7 +709,7 @@ func defaultServerList() string {
 }
 
 // setServerName gives a server a name, or clears it with "".
-func setServerName(d *DNSConfig, addr, name string) {
+func setServerName(d *core.DNSConfig, addr, name string) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		delete(d.ServerNames, addr)
@@ -902,22 +724,13 @@ func setServerName(d *DNSConfig, addr, name string) {
 	d.ServerNames[addr] = name
 }
 
-func findGroup(dc *DaemonConfig, id int) (*GroupConfig, error) {
-	for i := range dc.Groups {
-		if dc.Groups[i].GroupID == id {
-			return &dc.Groups[i], nil
-		}
-	}
-	return nil, fmt.Errorf("there is no gateway with group number %d (see --canvas)", id)
-}
-
 // applyCanvasEdit changes dc as asked.  The caller validates and saves.
-func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
+func applyCanvasEdit(dc *core.DaemonConfig, e core.CanvasEdit) (string, error) {
 	switch e.Kind {
 	case "gateway":
 		switch e.Action {
 		case "set":
-			g, err := findGroup(dc, e.Group)
+			g, err := core.FindGroup(dc, e.Group)
 			if err != nil {
 				return "", err
 			}
@@ -986,7 +799,7 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 					return "", fmt.Errorf("gateway %d already exists", id)
 				}
 			}
-			g := newGatewayGroup()
+			g := core.NewGatewayGroup()
 			g.GroupID = id
 			g.VIP4, g.VIP6 = "", ""
 			if e.Label != "-" {
@@ -1005,12 +818,12 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 			} else if len(dc.Groups) > 0 {
 				g.Interface = dc.Groups[0].Interface
 			}
-			d := defaultDNS()
-			d.ServerQueries = map[string][]DNSQuery{}
+			d := core.DefaultDNS()
+			d.ServerQueries = map[string][]core.DNSQuery{}
 			g.DNS = &d
 			if e.ECS != "" || e.ECSv4 > 0 || e.ECSv6 > 0 {
-				d := defaultDNS()
-				d.ServerQueries = map[string][]DNSQuery{}
+				d := core.DefaultDNS()
+				d.ServerQueries = map[string][]core.DNSQuery{}
 				g.DNS = &d
 				if _, err := setECS(dc, &g, e); err != nil {
 					return "", err
@@ -1019,25 +832,25 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 			dc.Groups = append(dc.Groups, g)
 			var first string
 			if e.Server != "" { // draw the first server (and its first domain) in the same step
-				if _, err := applyCanvasEdit(dc, canvasEdit{Action: "add", Kind: "server", Group: id, Server: e.Server, Name: e.Name, Type: e.Type}); err != nil {
+				if _, err := applyCanvasEdit(dc, core.CanvasEdit{Action: "add", Kind: "server", Group: id, Server: e.Server, Name: e.Name, Type: e.Type}); err != nil {
 					return "", err
 				}
 				first = " with DNS server " + e.Server
 			}
 			// A new gateway starts with the well-known public resolvers; remove any you don't want.
 			if len(addDefaultServers(dc.Groups[len(dc.Groups)-1].DNS)) > 0 {
-				return fmt.Sprintf("added gateway %d (%s)%s and the default DNS servers (%s); remove any you don't want with --canvas-del server --group %d --server ADDR", id, orDefault(e.VIP, e.VIP6), first, defaultServerList(), id), nil
+				return fmt.Sprintf("added gateway %d (%s)%s and the default DNS servers (%s); remove any you don't want with --canvas-del server --group %d --server ADDR", id, core.OrDefault(e.VIP, e.VIP6), first, defaultServerList(), id), nil
 			}
 			if first != "" {
-				return fmt.Sprintf("added gateway %d (%s)%s", id, orDefault(e.VIP, e.VIP6), first), nil
+				return fmt.Sprintf("added gateway %d (%s)%s", id, core.OrDefault(e.VIP, e.VIP6), first), nil
 			}
-			return fmt.Sprintf("added gateway %d (%s); now add a DNS server with --canvas-add server --group %d --server ADDR --name DOMAIN", id, orDefault(e.VIP, e.VIP6), id), nil
+			return fmt.Sprintf("added gateway %d (%s); now add a DNS server with --canvas-add server --group %d --server ADDR --name DOMAIN", id, core.OrDefault(e.VIP, e.VIP6), id), nil
 		case "pause", "resume":
-			g, err := findGroup(dc, e.Group)
+			g, err := core.FindGroup(dc, e.Group)
 			if err != nil {
 				return "", err
 			}
-			scope := orDefault(e.Scope, "node") // this node unless said otherwise
+			scope := core.OrDefault(e.Scope, "node") // this node unless said otherwise
 			if scope != "node" && scope != "all" {
 				return "", errors.New("--scope must be node (this node only) or all (every node)")
 			}
@@ -1055,7 +868,7 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 			}
 			return fmt.Sprintf("gateway %d resumed on %s", e.Group, where), nil
 		case "del":
-			g, err := findGroup(dc, e.Group)
+			g, err := core.FindGroup(dc, e.Group)
 			if err != nil {
 				return "", err
 			}
@@ -1070,10 +883,10 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 		}
 	case "node":
 		if e.Action == "prune" { // the entries of nodes that have left the cluster, from one gateway (group) or all (0)
-			if e.members == "" {
+			if e.Members == "" {
 				return "", errors.New("the cluster's nodes are not known here, so nothing is taken as having left")
 			}
-			members := strings.Split(e.members, ",")
+			members := strings.Split(e.Members, ",")
 			var did []string
 			for i := range dc.Groups {
 				g := &dc.Groups[i]
@@ -1082,7 +895,7 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 				}
 				var kept []string
 				for _, id := range g.ExcludedNodes {
-					if containsStr(members, id) {
+					if core.ContainsStr(members, id) {
 						kept = append(kept, id)
 					} else {
 						did = append(did, fmt.Sprintf("%s from gateway %d", shortID(id), g.GroupID))
@@ -1091,7 +904,7 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 				g.ExcludedNodes = kept
 			}
 			if e.Group != 0 {
-				if _, err := findGroup(dc, e.Group); err != nil {
+				if _, err := core.FindGroup(dc, e.Group); err != nil {
 					return "", err
 				}
 			}
@@ -1100,24 +913,24 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 			}
 			return "cleared the entries of nodes that left the cluster: " + strings.Join(did, ", "), nil
 		}
-		g, err := findGroup(dc, e.Group)
+		g, err := core.FindGroup(dc, e.Group)
 		if err != nil {
 			return "", err
 		}
-		if e.nodeID == "" {
+		if e.NodeID == "" {
 			return "", errors.New("--node is required: the node's address, host name or node ID (see --cluster)")
 		}
-		who := orDefault(e.Node, e.nodeID)
-		out := containsStr(g.ExcludedNodes, e.nodeID)
+		who := core.OrDefault(e.Node, e.NodeID)
+		out := core.ContainsStr(g.ExcludedNodes, e.NodeID)
 		switch e.Action {
 		case "del": // removed from the gateway
 			if out {
 				return fmt.Sprintf("node %s is already removed from gateway %d", who, e.Group), nil
 			}
-			if e.members != "" {
+			if e.Members != "" {
 				left := 0
-				for _, id := range strings.Split(e.members, ",") {
-					if id != e.nodeID && !containsStr(g.ExcludedNodes, id) {
+				for _, id := range strings.Split(e.Members, ",") {
+					if id != e.NodeID && !core.ContainsStr(g.ExcludedNodes, id) {
 						left++
 					}
 				}
@@ -1125,7 +938,7 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 					return "", fmt.Errorf("that would leave no node serving gateway %d — pause it on all nodes instead (--canvas-pause gateway --group %d --scope all)", e.Group, e.Group)
 				}
 			}
-			g.ExcludedNodes = append(g.ExcludedNodes, e.nodeID)
+			g.ExcludedNodes = append(g.ExcludedNodes, e.NodeID)
 			return fmt.Sprintf("node %s removed from gateway %d — it stops serving it and the other nodes carry on", who, e.Group), nil
 		case "add": // back in the gateway
 			if !out {
@@ -1133,7 +946,7 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 			}
 			kept := g.ExcludedNodes[:0:0]
 			for _, id := range g.ExcludedNodes {
-				if id != e.nodeID {
+				if id != e.NodeID {
 					kept = append(kept, id)
 				}
 			}
@@ -1142,21 +955,21 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 		}
 		return "", fmt.Errorf("a node can be added to or removed from a gateway: --canvas-add|--canvas-del node --group N --node NODE")
 	case "server":
-		g, err := findGroup(dc, e.Group)
+		g, err := core.FindGroup(dc, e.Group)
 		if err != nil {
 			return "", err
 		}
 		if e.Server == "" {
 			return "", errors.New("--server is required")
 		}
-		addr, err := normalizeServer(e.Server)
+		addr, err := core.NormalizeServer(e.Server)
 		if err != nil {
 			return "", err
 		}
 		d := ownDNS(dc, g)
 		idx := -1
 		for i, s := range d.Servers {
-			if n, _ := normalizeServer(s); n == addr {
+			if n, _ := core.NormalizeServer(s); n == addr {
 				idx = i
 			}
 		}
@@ -1166,15 +979,15 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 				return "", fmt.Errorf("server %s is already on gateway %d", addr, e.Group)
 			}
 			d.Servers = append(d.Servers, addr)
-			d.ServerQueries[addr] = []DNSQuery{}
+			d.ServerQueries[addr] = []core.DNSQuery{}
 			if e.Name != "" {
-				d.ServerQueries[addr] = []DNSQuery{{Name: e.Name, Type: strings.ToUpper(orDefault(e.Type, "A"))}}
+				d.ServerQueries[addr] = []core.DNSQuery{{Name: e.Name, Type: strings.ToUpper(core.OrDefault(e.Type, "A"))}}
 			}
 			if e.Label != "" && e.Label != "-" {
 				setServerName(d, addr, e.Label)
 			}
 			if e.ServerType != "" || e.Lists != "" {
-				if _, err := setServerForward(dc, d, addr, e.ServerType, e.Lists); err != nil {
+				if _, err := core.SetServerForward(dc, d, addr, e.ServerType, e.Lists); err != nil {
 					d.Servers = d.Servers[:len(d.Servers)-1]
 					delete(d.ServerQueries, addr)
 					setServerName(d, addr, "")
@@ -1182,7 +995,7 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 				}
 			}
 			if e.Cert != "" {
-				if _, err := setServerCert(d, addr, e.Cert); err != nil {
+				if _, err := core.SetServerCert(d, addr, e.Cert); err != nil {
 					return "", err // the whole edit is dropped, nothing above is kept
 				}
 			}
@@ -1201,7 +1014,7 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 				return "", fmt.Errorf("server %s is not on gateway %d", addr, e.Group)
 			}
 			if e.Cert != "" {
-				msg, err := setServerCert(d, addr, e.Cert)
+				msg, err := core.SetServerCert(d, addr, e.Cert)
 				if err != nil {
 					return "", err
 				}
@@ -1210,7 +1023,7 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 				}
 			}
 			if e.ServerType != "" || e.Lists != "" {
-				msg, err := setServerForward(dc, d, addr, e.ServerType, e.Lists)
+				msg, err := core.SetServerForward(dc, d, addr, e.ServerType, e.Lists)
 				if err != nil {
 					return "", err
 				}
@@ -1237,7 +1050,7 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 			if idx < 0 {
 				return "", fmt.Errorf("server %s is not on gateway %d", addr, e.Group)
 			}
-			scope := orDefault(e.Scope, "all") // every node unless said otherwise (what pausing a server always did)
+			scope := core.OrDefault(e.Scope, "all") // every node unless said otherwise (what pausing a server always did)
 			if scope != "node" && scope != "all" {
 				return "", errors.New("--scope must be node (this node only) or all (every node)")
 			}
@@ -1245,7 +1058,7 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 			if scope == "all" {
 				list, where = &d.PausedServers, "all nodes"
 			}
-			have := containsStr(*list, addr)
+			have := core.ContainsStr(*list, addr)
 			if e.Action == "pause" {
 				if !have && lastServerInService(d, dc.PausedServersHere, addr) && len(d.FallbackServers) == 0 {
 					return "", fmt.Errorf("server %s is the last one in service on gateway %d and the gateway has no fallback servers, so pausing it would leave clients unanswered — add a fallback server first", addr, e.Group)
@@ -1270,7 +1083,7 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 			if idx < 0 {
 				return "", fmt.Errorf("server %s is not on gateway %d", addr, e.Group)
 			}
-			n := len(d.queriesFor(d.Servers[idx]))
+			n := len(d.QueriesFor(d.Servers[idx]))
 			d.Servers = append(d.Servers[:idx], d.Servers[idx+1:]...)
 			delete(d.ServerQueries, addr)
 			delete(d.ServerForward, addr)
@@ -1281,21 +1094,21 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 			return fmt.Sprintf("deleted server %s and its %d domain(s)", addr, n), nil
 		}
 	case "fallback":
-		g, err := findGroup(dc, e.Group)
+		g, err := core.FindGroup(dc, e.Group)
 		if err != nil {
 			return "", err
 		}
 		if e.Server == "" {
 			return "", errors.New("--server is required")
 		}
-		addr, err := normalizeServer(e.Server)
+		addr, err := core.NormalizeServer(e.Server)
 		if err != nil {
 			return "", err
 		}
 		d := ownDNS(dc, g)
 		idx := -1
 		for i, s := range d.FallbackServers {
-			if n, _ := normalizeServer(s); n == addr {
+			if n, _ := core.NormalizeServer(s); n == addr {
 				idx = i
 			}
 		}
@@ -1305,13 +1118,13 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 				return "", fmt.Errorf("%s is already a fallback server of gateway %d", addr, e.Group)
 			}
 			for _, s := range d.Servers {
-				if n, _ := normalizeServer(s); n == addr {
+				if n, _ := core.NormalizeServer(s); n == addr {
 					return "", fmt.Errorf("%s is already a normal server of gateway %d", addr, e.Group)
 				}
 			}
 			d.FallbackServers = append(d.FallbackServers, addr)
 			if e.Cert != "" {
-				if _, err := setServerCert(d, addr, e.Cert); err != nil {
+				if _, err := core.SetServerCert(d, addr, e.Cert); err != nil {
 					return "", err
 				}
 			}
@@ -1323,7 +1136,7 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 			if e.Cert == "" {
 				return "", errors.New("nothing to change: a fallback server has only --cert check|none|NAME")
 			}
-			return setServerCert(d, addr, e.Cert)
+			return core.SetServerCert(d, addr, e.Cert)
 		case "del":
 			if idx < 0 {
 				return "", fmt.Errorf("%s is not a fallback server of gateway %d", addr, e.Group)
@@ -1335,20 +1148,20 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 			return fmt.Sprintf("removed fallback server %s", addr), nil
 		}
 	case "anycast":
-		g, err := findGroup(dc, e.Group)
+		g, err := core.FindGroup(dc, e.Group)
 		if err != nil {
 			return "", err
 		}
 		if e.Address == "" {
 			return "", errors.New("--address is required")
 		}
-		addr, err := normalizeAnycast(e.Address)
+		addr, err := core.NormalizeAnycast(e.Address)
 		if err != nil {
 			return "", err
 		}
 		idx := -1
 		for i, a := range g.ExtraVIPs {
-			if n, _ := normalizeAnycast(a); n == addr {
+			if n, _ := core.NormalizeAnycast(a); n == addr {
 				idx = i
 			}
 		}
@@ -1379,7 +1192,7 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 			if e.Scope == "all" {
 				list, where = &g.PausedVIPs, "all nodes"
 			}
-			have := containsStr(*list, addr)
+			have := core.ContainsStr(*list, addr)
 			if e.Action == "pause" {
 				if have {
 					return fmt.Sprintf("anycast address %s is already paused on %s", addr, where), nil
@@ -1409,11 +1222,11 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 			return fmt.Sprintf("removed anycast address %s from gateway %d", addr, e.Group), nil
 		}
 	case "domain":
-		g, err := findGroup(dc, e.Group)
+		g, err := core.FindGroup(dc, e.Group)
 		if err != nil {
 			return "", err
 		}
-		addr, err := normalizeServer(e.Server)
+		addr, err := core.NormalizeServer(e.Server)
 		if err != nil || e.Server == "" {
 			return "", errors.New("--server is required (the server the domain belongs to)")
 		}
@@ -1423,24 +1236,24 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 		d := ownDNS(dc, g)
 		found := false
 		for _, s := range d.Servers {
-			if n, _ := normalizeServer(s); n == addr {
+			if n, _ := core.NormalizeServer(s); n == addr {
 				found = true
 			}
 		}
 		if !found {
 			return "", fmt.Errorf("server %s is not on gateway %d", addr, e.Group)
 		}
-		typ := strings.ToUpper(orDefault(e.Type, "A"))
+		typ := strings.ToUpper(core.OrDefault(e.Type, "A"))
 		list, ok := d.ServerQueries[addr]
 		if !ok {
-			list = append([]DNSQuery{}, d.Queries...)
+			list = append([]core.DNSQuery{}, d.Queries...)
 		}
 		switch e.Action {
 		case "pause", "resume":
 			if e.Scope != "node" && e.Scope != "all" {
 				return "", errors.New("--scope is required: node (this node only) or all (every node)")
 			}
-			var q *DNSQuery
+			var q *core.DNSQuery
 			for i := range list {
 				if strings.EqualFold(list[i].Name, e.Name) && (e.Type == "" || list[i].Type == typ) {
 					q = &list[i]
@@ -1450,19 +1263,19 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 			if q == nil {
 				return "", fmt.Errorf("%s is not tested on %s", e.Name, addr)
 			}
-			key := queryKey(addr, q.Name, q.Type)
+			key := core.QueryKey(addr, q.Name, q.Type)
 			pl, where := &dc.PausedQueriesHere, "this node"
 			if e.Scope == "all" {
 				pl, where = &d.PausedQueries, "all nodes"
 			}
 			if e.Action == "pause" {
-				if containsStr(*pl, key) {
+				if core.ContainsStr(*pl, key) {
 					return "", fmt.Errorf("%s is already paused on %s", e.Name, where)
 				}
 				*pl = append(*pl, key)
 				return fmt.Sprintf("%s paused on %s for server %s — not asked until resumed", q.Name, where, addr), nil
 			}
-			if !containsStr(*pl, key) {
+			if !core.ContainsStr(*pl, key) {
 				return "", fmt.Errorf("%s is not paused on %s", e.Name, where)
 			}
 			kept := []string{}
@@ -1488,8 +1301,8 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 				return "", fmt.Errorf("%s is not tested on %s", e.Name, addr)
 			}
 			old := list[at]
-			nu := DNSQuery{Name: orDefault(strings.TrimSpace(e.NewName), old.Name), Type: strings.ToUpper(orDefault(strings.TrimSpace(e.NewType), old.Type))}
-			if _, ok := qtypes[nu.Type]; !ok {
+			nu := core.DNSQuery{Name: core.OrDefault(strings.TrimSpace(e.NewName), old.Name), Type: strings.ToUpper(core.OrDefault(strings.TrimSpace(e.NewType), old.Type))}
+			if _, ok := core.Qtypes[nu.Type]; !ok {
 				return "", fmt.Errorf("record type %q: use A, AAAA, NS, MX, TXT, SOA, CNAME, PTR or SRV", nu.Type)
 			}
 			if nu == old {
@@ -1500,10 +1313,10 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 					return "", fmt.Errorf("%s/%s is already tested on %s", nu.Name, nu.Type, addr)
 				}
 			}
-			list = append([]DNSQuery(nil), list...)
+			list = append([]core.DNSQuery(nil), list...)
 			list[at] = nu
 			d.ServerQueries[addr] = list
-			ok, nk := queryKey(addr, old.Name, old.Type), queryKey(addr, nu.Name, nu.Type)
+			ok, nk := core.QueryKey(addr, old.Name, old.Type), core.QueryKey(addr, nu.Name, nu.Type)
 			for _, pl := range []*[]string{&d.PausedQueries, &dc.PausedQueriesHere} {
 				for i, k := range *pl {
 					if k == ok {
@@ -1518,7 +1331,7 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 					return "", fmt.Errorf("%s/%s is already tested on %s", e.Name, typ, addr)
 				}
 			}
-			d.ServerQueries[addr] = append(list, DNSQuery{Name: e.Name, Type: typ})
+			d.ServerQueries[addr] = append(list, core.DNSQuery{Name: e.Name, Type: typ})
 			return fmt.Sprintf("server %s will now also be tested with %s/%s", addr, e.Name, typ), nil
 		case "move":
 			if e.Pos < 1 {
@@ -1537,7 +1350,7 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 			d.ServerQueries[addr] = moveTo(list, at, e.Pos-1)
 			return fmt.Sprintf("moved the %s test to place %d of %d under server %s", e.Name, min(e.Pos, len(list)), len(list), addr), nil
 		case "del":
-			var kept []DNSQuery
+			var kept []core.DNSQuery
 			for _, q := range list {
 				if !(strings.EqualFold(q.Name, e.Name) && (e.Type == "" || q.Type == typ)) {
 					kept = append(kept, q)
@@ -1547,7 +1360,7 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 				return "", fmt.Errorf("%s is not tested on %s", e.Name, addr)
 			}
 			if kept == nil {
-				kept = []DNSQuery{}
+				kept = []core.DNSQuery{}
 			}
 			d.ServerQueries[addr] = kept
 			return fmt.Sprintf("deleted the %s test from server %s", e.Name, addr), nil
@@ -1557,7 +1370,7 @@ func applyCanvasEdit(dc *DaemonConfig, e canvasEdit) (string, error) {
 }
 
 // CanvasEdit applies one edit to the saved configuration.
-func (m *Mgmt) CanvasEdit(e canvasEdit, actor string) (string, error) {
+func (m *Mgmt) CanvasEdit(e core.CanvasEdit, actor string) (string, error) {
 	dc, _, err := m.LiveConfig()
 	if err != nil {
 		return "", err
@@ -1574,14 +1387,14 @@ func (m *Mgmt) CanvasEdit(e canvasEdit, actor string) (string, error) {
 				}
 			}
 		}
-		e.members = strings.Join(ids, ",")
+		e.Members = strings.Join(ids, ",")
 	} else if e.Kind == "node" {
 		if err := m.resolveNode(dc, &e); err != nil {
 			return "", err
 		}
 	}
-	reg := planServerRegistration(dc, e)
-	known := groupIDSet(dc)
+	reg := core.PlanServerRegistration(dc, e)
+	known := cluster.GroupIDSet(dc)
 	msg, err := applyCanvasEdit(dc, e)
 	if errors.Is(err, errNoChange) {
 		return "nothing to change", nil
@@ -1589,7 +1402,7 @@ func (m *Mgmt) CanvasEdit(e canvasEdit, actor string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	m.holdBackFromNewGateways(dc, known)
+	m.HoldBackFromNewGateways(dc, known)
 	if err := m.PutConfig(dc, actor, "canvas: "+e.Action+" "+e.Kind); err != nil {
 		return "", err
 	}

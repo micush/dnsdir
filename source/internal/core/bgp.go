@@ -1,0 +1,849 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/netip"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// BGP: dnsdir drives FRR on this node so the anycast addresses (anycast.go) can be
+// announced without hand-written routing config.
+//
+// The BGP settings are per node (a node usually peers with its own upstream
+// router) and are never replicated; only the anycast addresses themselves are
+// shared.  dnsdir owns /etc/frr/frr.conf on a node where BGP is enabled: it renders
+// the whole file (BGP only), enables bgpd in /etc/frr/daemons and reloads FRR.
+//
+// The posture is deliberately narrow: this node announces its anycast addresses
+// and nothing else, and accepts nothing from its peers (an inbound route-map
+// denies every route), so a peer cannot change this host's routing table.
+// An announced prefix exists in FRR's table only while dnsdir holds the address on
+// lo, so withdrawal follows anycast.go.
+
+// BGPNeighbor is one BGP peer.
+type BGPNeighbor struct {
+	Peer        string `json:"peer"` // IPv4 or IPv6 address
+	RemoteAS    uint32 `json:"remote_as"`
+	Description string `json:"description,omitempty"`
+	Password    string `json:"password,omitempty"` // MD5 TCP session password
+	// Multihop is the eBGP hop limit (2-255) for a peer that is not on a directly connected subnet, e.g. an AWS VPC
+	// Route Server endpoint.  0 = off (directly connected).  FRR then runs BFD to that peer in multihop mode too, so
+	// the peer must be set up the same way.  Ignored for an iBGP neighbor.
+	Multihop int `json:"multihop,omitempty"`
+	// Disabled keeps the neighbor in the settings but shuts the session down (Operate ▸ Anycast); it is
+	// not announced to until enabled again.
+	Disabled  bool `json:"disabled,omitempty"`
+	LegacyBFD bool `json:"bfd,omitempty"` // v41 setting; ignored (BFD is always on), dropped on the next save
+	// Was is only in a request that changes the settings: the address this neighbor had until now, when its address is
+	// being changed, so that it stays switched off if it was.  It is never saved.
+	Was string `json:"was,omitempty"`
+}
+
+// Default BGP keepalive and hold time (seconds) when the settings leave them empty.  The session uses the lower
+// hold time of the two ends, so a peer with longer timers simply gets this node's shorter ones agreed down.
+const bgpKeepalive, bgpHold = 3, 9
+
+// timers returns the keepalive and hold time in seconds, the defaults when unset.
+func (b *BGPConfig) timers() (int, int) {
+	k, h := b.Keepalive, b.Hold
+	if k == 0 {
+		k = bgpKeepalive
+	}
+	if h == 0 {
+		h = bgpHold
+	}
+	return k, h
+}
+
+// bgpPrependMax is the most times the local AS may be prepended.
+const BgpPrependMax = 8
+
+// BGPConfig is the node's BGP settings.
+type BGPConfig struct {
+	ASN       uint32        `json:"asn"`                 // BGP runs on this node while an AS number is set
+	RouterID  string        `json:"router_id,omitempty"` // IPv4 dotted quad; empty = FRR picks one
+	Keepalive int           `json:"keepalive,omitempty"` // seconds; 0 = 3
+	Hold      int           `json:"hold,omitempty"`      // seconds; 0 = 9
+	Neighbors []BGPNeighbor `json:"neighbors"`
+	// ASPrepend is how many more times (0-8; 0 = none) the local AS is added to the AS path of every anycast route this node
+	// announces, so that the routes of nodes that have it are the less preferred ones (a longer path) wherever the rest is equal.
+	// A new key (the old one was a bool); written only when not 0, so a config that does not use it stays readable by older
+	// versions, which refuse keys they do not know.
+	ASPrepend int `json:"as_prepend_count,omitempty"`
+	// BFDOff turns BFD off for every neighbor (no `neighbor … bfd` in frr.conf); BFD is on unless it is set, and the key is
+	// written only then.
+	BFDOff bool `json:"bfd_off,omitempty"`
+	// LegacyASPrepend is the on/off of earlier versions (on: three times); read into ASPrepend and dropped on the next save.
+	LegacyASPrepend bool `json:"as_prepend,omitempty"`
+	// Disabled stops BGP on this node without forgetting the settings (Operate ▸ Anycast): the BGP section is
+	// removed from frr.conf as if the AS were cleared, and put back when it is enabled again.
+	Disabled bool `json:"disabled,omitempty"`
+
+	// v41 settings, read so that a config written by v41 still loads and
+	// ignored (BGP runs when ASN is set, BFD is always on); dropped on the next save.
+	LegacyEnabled bool `json:"enabled,omitempty"`
+	LegacyBFD     bool `json:"bfd,omitempty"`
+}
+
+// Configured reports whether an AS number is set (the prerequisite for everything else).
+func (b *BGPConfig) Configured() bool { return b != nil && b.ASN != 0 }
+
+// Active reports whether BGP runs on this node: an AS number is set and BGP is not disabled.
+func (b *BGPConfig) Active() bool { return b.Configured() && !b.Disabled }
+
+// frrBlocked says why this program may not manage FRR on this host ("" = it may).  dnsdir always may.
+func FrrBlocked() string { return "" }
+
+func (b *BGPConfig) Clone() *BGPConfig {
+	if b == nil {
+		return nil
+	}
+	c := *b
+	c.Neighbors = append([]BGPNeighbor{}, b.Neighbors...)
+	return &c
+}
+
+// Validate normalises the settings in place.  Everything that ends up in
+// frr.conf is checked here, so no value can inject a config line.
+func (b *BGPConfig) Validate() error {
+	if b.Neighbors == nil {
+		b.Neighbors = []BGPNeighbor{}
+	}
+	b.LegacyEnabled, b.LegacyBFD = false, false
+	if b.LegacyASPrepend && b.ASPrepend == 0 {
+		b.ASPrepend = 3 // what "on" did
+	}
+	b.LegacyASPrepend = false
+	if b.ASPrepend < 0 || b.ASPrepend > BgpPrependMax {
+		return fmt.Errorf("bgp: AS prepend %d must be 0 (none) to %d", b.ASPrepend, BgpPrependMax)
+	}
+	if b.ASN == 0 {
+		// Without an AS there is nothing to run, so nothing to disable and no router ID to keep.  (An older file may
+		// still hold a router ID next to a cleared AS; it is dropped here rather than refusing to load.)
+		b.RouterID, b.Disabled = "", false
+	}
+	if b.RouterID != "" {
+		a, err := netip.ParseAddr(strings.TrimSpace(b.RouterID))
+		if err != nil || !a.Is4() || a.IsUnspecified() {
+			return fmt.Errorf("bgp: router id %q must be an IPv4 address, e.g. 192.0.2.1 (or empty to let FRR choose)", b.RouterID)
+		}
+		b.RouterID = a.String()
+	}
+	if b.Keepalive < 0 || b.Keepalive > 21845 {
+		return fmt.Errorf("bgp: keepalive %d must be 1-21845 seconds (empty = %d)", b.Keepalive, bgpKeepalive)
+	}
+	if b.Hold < 0 || b.Hold > 65535 || (b.Hold != 0 && b.Hold < 3) {
+		return fmt.Errorf("bgp: hold time %d must be 3-65535 seconds (empty = %d)", b.Hold, bgpHold)
+	}
+	if k, h := b.timers(); k >= h {
+		return fmt.Errorf("bgp: the keepalive (%d s) must be shorter than the hold time (%d s)", k, h)
+	}
+	seen := map[string]bool{}
+	for i := range b.Neighbors {
+		n := &b.Neighbors[i]
+		n.LegacyBFD = false
+		a, err := netip.ParseAddr(strings.TrimSpace(n.Peer))
+		if err != nil || a.Zone() != "" || a.IsUnspecified() || a.IsLoopback() || a.IsMulticast() || a.IsLinkLocalUnicast() {
+			return fmt.Errorf("bgp: neighbor %q must be an IPv4 or IPv6 address of the peer router", n.Peer)
+		}
+		n.Peer = a.Unmap().String()
+		if seen[n.Peer] {
+			return fmt.Errorf("bgp: neighbor %s is listed twice", n.Peer)
+		}
+		seen[n.Peer] = true
+		if n.RemoteAS == 0 {
+			return fmt.Errorf("bgp: neighbor %s needs its AS number (1-4294967295)", n.Peer)
+		}
+		if n.Multihop == 1 {
+			n.Multihop = 0
+		}
+		if n.Multihop < 0 || n.Multihop > 255 {
+			return fmt.Errorf("bgp: neighbor %s: multihop must be 2-255 (or empty for a directly connected peer)", n.Peer)
+		}
+		if len(n.Description) > 60 {
+			return fmt.Errorf("bgp: neighbor %s: the description can be at most 60 characters", n.Peer)
+		}
+		for _, r := range n.Description {
+			if r < 0x20 || r == 0x7f {
+				return fmt.Errorf("bgp: neighbor %s: the description has a control character", n.Peer)
+			}
+		}
+		n.Description = strings.TrimSpace(n.Description)
+		if len(n.Password) > 80 {
+			return fmt.Errorf("bgp: neighbor %s: the password can be at most 80 characters", n.Peer)
+		}
+		for _, r := range n.Password {
+			if r < 0x21 || r > 0x7e {
+				return fmt.Errorf("bgp: neighbor %s: the password may use printable characters without spaces only", n.Peer)
+			}
+		}
+	}
+	return nil
+}
+
+// anycastAddresses lists every anycast address of every gateway, sorted, IPv4 first.
+func AnycastAddresses(dc *DaemonConfig) (v4, v6 []string) {
+	seen := map[string]bool{}
+	for _, g := range dc.Groups {
+		for _, a := range g.ExtraVIPs {
+			n, err := NormalizeAnycast(a)
+			if err != nil || seen[n] {
+				continue
+			}
+			seen[n] = true
+			if ip, _ := netip.ParseAddr(n); ip.Is4() {
+				v4 = append(v4, n)
+			} else {
+				v6 = append(v6, n)
+			}
+		}
+	}
+	sort.Strings(v4)
+	sort.Strings(v6)
+	return v4, v6
+}
+
+// renderFRR builds the whole frr.conf.  It is a pure function.  Without BGP it is
+// only the header, which is what a node that turned BGP off is left with.
+func renderFRR(b *BGPConfig, v4, v6 []string, hostname string) string {
+	return renderFRRAll(b, nil, v4, v6, hostname)
+}
+
+// renderFRRAll builds the whole frr.conf for BGP and/or OSPF (either may be nil or inactive).  Without either it is
+// only the header, which is what a node that turned routing off is left with.
+func renderFRRAll(b *BGPConfig, osp *OSPFConfig, v4, v6 []string, hostname string) string {
+	var o strings.Builder
+	o.WriteString("! Written by dnsdir. Changes made here are overwritten; use dnsdir --bgp or the BGP page.\n")
+	o.WriteString("frr defaults traditional\n")
+	if h := safeHostname(hostname); h != "" {
+		o.WriteString("hostname " + h + "\n")
+	}
+	o.WriteString("log syslog informational\nservice integrated-vtysh-config\n!\n")
+	if !b.Active() && !osp.Active() {
+		return o.String()
+	}
+	// what this node may announce: its anycast addresses, nothing else
+	o.WriteString("ip prefix-list DNSDIR-ANYCAST-V4 seq 1000 deny any\n")
+	for i, a := range v4 {
+		o.WriteString(fmt.Sprintf("ip prefix-list DNSDIR-ANYCAST-V4 seq %d permit %s/32\n", 10+i, a))
+	}
+	o.WriteString("ipv6 prefix-list DNSDIR-ANYCAST-V6 seq 1000 deny any\n")
+	for i, a := range v6 {
+		o.WriteString(fmt.Sprintf("ipv6 prefix-list DNSDIR-ANYCAST-V6 seq %d permit %s/128\n", 10+i, a))
+	}
+	if osp.Active() {
+		o.WriteString("!\n" + renderOSPFRouteMaps())
+	}
+	if !b.Active() {
+		o.WriteString(renderOSPF(osp))
+		o.WriteString("line vty\n!\n")
+		return o.String()
+	}
+	prepend := ""
+	if n := min(b.ASPrepend, BgpPrependMax); n > 0 {
+		prepend = " set as-path prepend" + strings.Repeat(fmt.Sprintf(" %d", b.ASN), n) + "\n"
+	}
+	o.WriteString("!\nroute-map DNSDIR-OUT-V4 permit 10\n match ip address prefix-list DNSDIR-ANYCAST-V4\n" + prepend)
+	o.WriteString("route-map DNSDIR-OUT-V6 permit 10\n match ipv6 address prefix-list DNSDIR-ANYCAST-V6\n" + prepend)
+	o.WriteString("route-map DNSDIR-IN deny 10\n!\n")
+	o.WriteString(fmt.Sprintf("router bgp %d\n no bgp default ipv4-unicast\n", b.ASN))
+	if b.RouterID != "" {
+		o.WriteString(" bgp router-id " + b.RouterID + "\n")
+	}
+	ka, hold := b.timers()
+	o.WriteString(fmt.Sprintf(" timers bgp %d %d\n", ka, hold))
+	var n4, n6 []BGPNeighbor
+	for _, n := range b.Neighbors {
+		if ip, _ := netip.ParseAddr(n.Peer); ip.Is6() {
+			n6 = append(n6, n)
+		} else {
+			n4 = append(n4, n)
+		}
+		o.WriteString(fmt.Sprintf(" neighbor %s remote-as %d\n", n.Peer, n.RemoteAS))
+		if n.Multihop > 1 && n.RemoteAS != b.ASN {
+			o.WriteString(fmt.Sprintf(" neighbor %s ebgp-multihop %d\n", n.Peer, n.Multihop))
+		}
+		if n.Description != "" {
+			o.WriteString(fmt.Sprintf(" neighbor %s description %s\n", n.Peer, n.Description))
+		}
+		if n.Password != "" {
+			o.WriteString(fmt.Sprintf(" neighbor %s password %s\n", n.Peer, n.Password))
+		}
+		if !b.BFDOff {
+			o.WriteString(fmt.Sprintf(" neighbor %s bfd\n", n.Peer)) // fast failure detection, unless turned off
+		}
+		if n.Disabled {
+			o.WriteString(fmt.Sprintf(" neighbor %s shutdown\n", n.Peer)) // administratively down: kept, not announced to
+		}
+	}
+	// an IPv4 address goes to the IPv4 neighbors, an IPv6 address to the IPv6 ones
+	o.WriteString(" address-family ipv4 unicast\n")
+	for _, a := range v4 {
+		o.WriteString("  network " + a + "/32\n")
+	}
+	for _, n := range n4 {
+		o.WriteString(fmt.Sprintf("  neighbor %s activate\n  neighbor %s route-map DNSDIR-IN in\n  neighbor %s route-map DNSDIR-OUT-V4 out\n", n.Peer, n.Peer, n.Peer))
+	}
+	o.WriteString(" exit-address-family\n address-family ipv6 unicast\n")
+	for _, a := range v6 {
+		o.WriteString("  network " + a + "/128\n")
+	}
+	for _, n := range n6 {
+		o.WriteString(fmt.Sprintf("  neighbor %s activate\n  neighbor %s route-map DNSDIR-IN in\n  neighbor %s route-map DNSDIR-OUT-V6 out\n", n.Peer, n.Peer, n.Peer))
+	}
+	o.WriteString(" exit-address-family\n!\n")
+	if osp.Active() {
+		o.WriteString(renderOSPF(osp))
+	}
+	o.WriteString("line vty\n!\n")
+	return o.String()
+}
+
+var hostnameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$`)
+
+func safeHostname(h string) string {
+	if hostnameRe.MatchString(h) {
+		return h
+	}
+	return ""
+}
+
+// ── applying it to FRR ───────────────────────────────────────────────────────
+
+var (
+	FrrDir = "/etc/frr"
+	// frrRun runs a command and returns its output (replaceable in tests).
+	FrrRun = func(name string, args ...string) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return exec.CommandContext(ctx, name, args...).CombinedOutput()
+	}
+)
+
+func frrConfPath() string    { return filepath.Join(FrrDir, "frr.conf") }
+func frrDaemonsPath() string { return filepath.Join(FrrDir, "daemons") }
+
+var daemonLineRe = func(name string) *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(name) + `=\w*[ \t]*$`)
+}
+
+// setDaemon switches one daemon on or off in the contents of /etc/frr/daemons.
+func setDaemon(daemons, name string, on bool) string {
+	v := "no"
+	if on {
+		v = "yes"
+	}
+	re := daemonLineRe(name)
+	if re.MatchString(daemons) {
+		return re.ReplaceAllString(daemons, name+"="+v)
+	}
+	if !strings.HasSuffix(daemons, "\n") && daemons != "" {
+		daemons += "\n"
+	}
+	return daemons + name + "=" + v + "\n"
+}
+
+// BGPApplied is the outcome of the last attempt to bring FRR in line.
+type BGPApplied struct {
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail"`
+	At     string `json:"at,omitempty"`
+}
+
+// BGPManager keeps FRR in line with the config.
+type BGPManager struct {
+	stateDir string
+	hostname string
+
+	Mu      sync.Mutex `json:"-"`
+	last    BGPApplied
+	pending *DaemonConfig // latest config waiting to be applied
+	Running bool          `json:"-"`
+}
+
+func NewBGPManager(stateDir string) *BGPManager {
+	h, _ := os.Hostname()
+	return &BGPManager{stateDir: stateDir, hostname: h}
+}
+
+func (b *BGPManager) markerPath() string { return filepath.Join(b.stateDir, "bgp.applied") }
+
+// Apply schedules bringing FRR in line with dc.  It returns at once; runs are
+// serialised and only the latest config is applied.
+func (b *BGPManager) Apply(dc *DaemonConfig) {
+	b.Mu.Lock()
+	b.pending = &DaemonConfig{Groups: dc.Groups, BGP: dc.BGP.Clone(), OSPF: dc.OSPF.Clone()}
+	if b.Running {
+		b.Mu.Unlock()
+		return
+	}
+	b.Running = true
+	b.Mu.Unlock()
+	go func() {
+		for {
+			b.Mu.Lock()
+			p := b.pending
+			b.pending = nil
+			if p == nil {
+				b.Running = false
+				b.Mu.Unlock()
+				return
+			}
+			b.Mu.Unlock()
+			res := b.applyNow(p)
+			b.Mu.Lock()
+			if res != nil {
+				b.last = *res
+			}
+			b.Mu.Unlock()
+		}
+	}()
+}
+
+// Last returns the outcome of the last attempt.
+func (b *BGPManager) Last() BGPApplied {
+	b.Mu.Lock()
+	defer b.Mu.Unlock()
+	return b.last
+}
+
+func (b *BGPManager) applyNow(dc *DaemonConfig) *BGPApplied {
+	res := func(ok bool, f string, a ...any) *BGPApplied {
+		return &BGPApplied{OK: ok, Detail: fmt.Sprintf(f, a...), At: time.Now().Format(time.RFC3339)}
+	}
+	bgpOn, ospfOn := dc.BGP.Active(), dc.OSPF.Active()
+	enabled := bgpOn || ospfOn
+	_, markerErr := os.Stat(b.markerPath())
+	managed := markerErr == nil
+	if !enabled && !managed {
+		return res(true, "BGP and OSPF are off")
+	}
+	if _, err := os.Stat(FrrDir); err != nil {
+		if enabled {
+			Warnf("bgp: FRR is not installed (%s is missing); BGP and OSPF are not configured", FrrDir)
+			return res(false, "FRR is not installed on this node (no %s)", FrrDir)
+		}
+		os.Remove(b.markerPath())
+		return res(true, "BGP and OSPF are off")
+	}
+	v4, v6 := AnycastAddresses(dc)
+	conf := renderFRRAll(dc.BGP, dc.OSPF, v4, v6, b.hostname)
+	oldConf, _ := os.ReadFile(frrConfPath())
+	oldDaemons, err := os.ReadFile(frrDaemonsPath())
+	if err != nil && !os.IsNotExist(err) {
+		return res(false, "cannot read %s: %v", frrDaemonsPath(), err)
+	}
+	// each routing daemon runs only while its protocol is in use; bfdd serves both
+	daemons := string(oldDaemons)
+	for _, d := range []struct {
+		name string
+		on   bool
+	}{{"bgpd", bgpOn}, {"ospfd", ospfOn}, {"ospf6d", ospfOn}, {"bfdd", enabled}} {
+		daemons = setDaemon(daemons, d.name, d.on)
+	}
+	confChanged, daemonsChanged := string(oldConf) != conf, daemons != string(oldDaemons)
+
+	if confChanged {
+		if err := writeFRRFile(frrConfPath(), []byte(conf)); err != nil {
+			return res(false, "cannot write %s: %v", frrConfPath(), err)
+		}
+	}
+	if daemonsChanged {
+		if err := writeFRRFile(frrDaemonsPath(), []byte(daemons)); err != nil {
+			return res(false, "cannot write %s: %v", frrDaemonsPath(), err)
+		}
+	}
+	if enabled && !managed {
+		backupForeignFRRConf(oldConf)
+		_ = os.WriteFile(b.markerPath(), []byte(time.Now().Format(time.RFC3339)+"\n"), 0o600)
+		FrrRun("systemctl", "enable", "frr")
+	}
+	switch {
+	case daemonsChanged: // a daemon is switched on or off: the service must restart
+		if out, err := frrRestart(); err != nil {
+			return res(false, "restarting FRR failed: %v %s", err, out)
+		}
+	case confChanged && FrrCanReload():
+		if out, err := FrrRun("systemctl", "reload", "frr"); err != nil {
+			Warnf("bgp: reloading FRR failed (%v %s), restarting it", err, strings.TrimSpace(string(out)))
+			if out, err := frrRestart(); err != nil {
+				return res(false, "reloading FRR failed: %v %s", err, out)
+			}
+		}
+	case confChanged:
+		// FRR's reload needs frr-reload.py (package frr-pythontools on Debian); without it a reload
+		// fails and every attempt costs a restart, so restart once, on purpose
+		Warnf("bgp: frr-reload.py was not found (on Debian it is in the package frr-pythontools), restarting FRR to apply the change")
+		if out, err := frrRestart(); err != nil {
+			return res(false, "restarting FRR failed: %v %s", err, out)
+		}
+	default:
+		if _, err := FrrRun("systemctl", "is-active", "--quiet", "frr"); err != nil && enabled {
+			_, _ = FrrRun("systemctl", "reset-failed", "frr")
+			if out, err := FrrRun("systemctl", "start", "frr"); err != nil {
+				return res(false, "starting FRR failed: %v %s%s", err, strings.TrimSpace(string(out)), frrJournalTail())
+			}
+		}
+	}
+	if !enabled {
+		os.Remove(b.markerPath())
+		Infof("bgp: turned off; frr.conf no longer has a BGP or OSPF section")
+		return res(true, "BGP and OSPF are off")
+	}
+	if confChanged || daemonsChanged {
+		var what []string
+		if bgpOn {
+			what = append(what, fmt.Sprintf("BGP AS %d, %d neighbor(s)", dc.BGP.ASN, len(dc.BGP.Neighbors)))
+		}
+		if ospfOn {
+			what = append(what, fmt.Sprintf("OSPF on %d interface(s)", len(dc.OSPF.Interfaces)))
+		}
+		Infof("bgp: FRR configured (%s, %d IPv4 + %d IPv6 anycast address(es))", strings.Join(what, ", "), len(v4), len(v6))
+	}
+	return res(true, "FRR is configured")
+}
+
+// frrReloadScripts are where FRR's reload script is installed: /usr/lib/frr on Debian and Arch (Debian ships it in the
+// separate frr-pythontools package), /usr/libexec/frr on the RHEL family and Fedora (part of the frr package).
+var frrReloadScripts = []string{"/usr/lib/frr/frr-reload.py", "/usr/libexec/frr/frr-reload.py"}
+
+// frrCanReload says whether "systemctl reload frr" can work: FRR's reload script is installed.
+var FrrCanReload = func() bool {
+	for _, p := range frrReloadScripts {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// frrRestart restarts FRR.  A failed unit is reset first: systemd refuses to start
+// a unit that hit its start limit (frr.service allows 3 starts in 3 minutes), and
+// that would hide the real error behind "start request repeated too quickly".
+func frrRestart() (string, error) {
+	_, _ = FrrRun("systemctl", "reset-failed", "frr")
+	out, err := FrrRun("systemctl", "restart", "frr")
+	if err != nil {
+		return strings.TrimSpace(string(out)) + frrJournalTail(), err
+	}
+	return "", nil
+}
+
+// frrJournalTail returns the last few meaningful lines of FRR's journal, so the BGP
+// page can show why it would not start.  FRR logs every vty command; those are skipped.
+func frrJournalTail() string {
+	out, err := FrrRun("journalctl", "-u", "frr", "-n", "40", "--no-pager", "-o", "cat")
+	if err != nil {
+		return ""
+	}
+	var keep []string
+	for _, l := range strings.Split(string(out), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.Contains(l, "vty[") {
+			continue
+		}
+		keep = append(keep, l)
+	}
+	if len(keep) > 4 {
+		keep = keep[len(keep)-4:]
+	}
+	if len(keep) == 0 {
+		return ""
+	}
+	return " [journal: " + strings.Join(keep, " | ") + "]"
+}
+
+// backupForeignFRRConf keeps a copy of an frr.conf that dnsdir did not write, the
+// first time dnsdir takes the file over, so a host's earlier FRR setup is not lost.
+func backupForeignFRRConf(old []byte) {
+	if len(old) == 0 || strings.HasPrefix(string(old), "! Written by dnsdir") || strings.HasPrefix(string(old), "! Written by ddgw") {
+		return
+	}
+	p := frrConfPath() + ".pre-dnsdir"
+	if _, err := os.Stat(p); err == nil {
+		return
+	}
+	if err := os.WriteFile(p, old, 0o640); err != nil {
+		Warnf("bgp: could not back up %s: %v", frrConfPath(), err)
+		return
+	}
+	Infof("bgp: the existing %s was saved as %s", frrConfPath(), p)
+}
+
+// writeFRRFile replaces a file atomically, readable by FRR's group.
+func writeFRRFile(path string, data []byte) error {
+	tmp := path + ".dnsdir.tmp"
+	if err := os.WriteFile(tmp, data, 0o640); err != nil {
+		return err
+	}
+	if g, err := user.LookupGroup("frr"); err == nil {
+		if gid, err := strconv.Atoi(g.Gid); err == nil {
+			_ = os.Chown(tmp, 0, gid)
+		}
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// ── status ───────────────────────────────────────────────────────────────────
+
+// BGPPeer is one neighbor as FRR reports it.
+type BGPPeer struct {
+	Peer     string `json:"peer"`
+	AF       string `json:"af"` // ipv4 | ipv6
+	RemoteAS uint32 `json:"remote_as"`
+	State    string `json:"state"` // Established, Active, Connect, Idle …
+	Uptime   string `json:"uptime,omitempty"`
+	Sent     int    `json:"sent"`          // prefixes announced to it
+	Received int    `json:"received"`      // prefixes received (always 0 here: inbound is denied)
+	BFD      string `json:"bfd,omitempty"` // up | down | init | shutdown; empty = FRR has no BFD session for it
+	// BFDTimers are what the session negotiated; only for a session that is up and reports its intervals.
+	BFDTimers *BFDTimers `json:"bfd_timers,omitempty"`
+}
+
+// BFDTimers are the timers a BFD session negotiated, in milliseconds, read from FRR.  They decide how fast a dead
+// node is noticed: a system declares its neighbor down after Mult packets in a row are missed, and the neighbor sends
+// at the slower of what it wants to send and what the receiver accepts (RFC 5880, asynchronous mode).
+type BFDTimers struct {
+	TxMs       int `json:"tx_ms"`                  // how often this node wants to send
+	RxMs       int `json:"rx_ms"`                  // the fastest it accepts packets
+	Mult       int `json:"mult"`                   // packets missed in a row before the neighbor declares this node down
+	RemoteTxMs int `json:"remote_tx_ms,omitempty"` // the same three, as the neighbor announced them
+	RemoteRxMs int `json:"remote_rx_ms,omitempty"`
+	RemoteMult int `json:"remote_mult,omitempty"`
+	// DetectMs is how long the neighbor takes to notice that THIS node went silent (so how long a dead node keeps
+	// getting traffic); PeerDetectMs is how long this node takes to notice that the NEIGHBOR did (0 = not reported).
+	DetectMs     int `json:"detect_ms"`
+	PeerDetectMs int `json:"peer_detect_ms,omitempty"`
+}
+
+// BGPStatus is the BGP page / --bgp view.
+type BGPStatus struct {
+	Config    BGPConfig      `json:"config"`
+	Applied   BGPApplied     `json:"applied"`
+	Installed bool           `json:"installed"`
+	Running   bool           `json:"running"` // bgpd answered
+	Peers     []BGPPeer      `json:"peers"`
+	Announce  []string       `json:"announce"`  // anycast addresses this node is set up to announce
+	Addresses []AnycastState `json:"addresses"` // the same, and whether each is announced right now
+	Notes     []string       `json:"notes"`
+}
+
+// vtyshBGP asks FRR for the BGP summary (replaceable in tests).
+var VtyshBGP = func() ([]byte, error) { return FrrRun("vtysh", "-c", "show bgp summary json") }
+
+// vtyshBFD asks FRR for its BFD sessions (replaceable in tests).
+var VtyshBFD = func() ([]byte, error) { return FrrRun("vtysh", "-c", "show bfd peers json") }
+
+// BFDSession is one session of `show bfd peers json`.
+type BFDSession struct {
+	Status string     // up | down | init | shutdown
+	Timers *BFDTimers // nil unless the session is up and FRR reported its intervals
+}
+
+// bfdDetectMs is the time to declare a neighbor down: its multiplier times the slower of the interval it wants to send
+// at and the interval the receiver accepts.
+func bfdDetectMs(mult, send, accept int) int {
+	if mult <= 0 {
+		return 0
+	}
+	if accept > send {
+		send = accept
+	}
+	return mult * send
+}
+
+// parseBFDSessions reads `show bfd peers json` into peer address -> session.
+func parseBFDSessions(raw []byte) (map[string]BFDSession, error) {
+	var l []struct {
+		Peer       string `json:"peer"`
+		Status     string `json:"status"`
+		Rx         int    `json:"receive-interval"`
+		Tx         int    `json:"transmit-interval"`
+		Mult       int    `json:"detect-multiplier"`
+		RemoteRx   int    `json:"remote-receive-interval"`
+		RemoteTx   int    `json:"remote-transmit-interval"`
+		RemoteMult int    `json:"remote-detect-multiplier"`
+	}
+	if err := json.Unmarshal(raw, &l); err != nil {
+		return nil, err
+	}
+	out := map[string]BFDSession{}
+	for _, p := range l {
+		a, err := netip.ParseAddr(p.Peer)
+		if err != nil {
+			continue
+		}
+		x := BFDSession{Status: p.Status}
+		if p.Status == "up" && p.Tx > 0 && p.Mult > 0 {
+			x.Timers = &BFDTimers{
+				TxMs: p.Tx, RxMs: p.Rx, Mult: p.Mult,
+				RemoteTxMs: p.RemoteTx, RemoteRxMs: p.RemoteRx, RemoteMult: p.RemoteMult,
+				DetectMs: bfdDetectMs(p.Mult, p.Tx, p.RemoteRx),
+			}
+			if p.RemoteMult > 0 && p.Rx > 0 && p.RemoteTx > 0 {
+				x.Timers.PeerDetectMs = bfdDetectMs(p.RemoteMult, p.RemoteTx, p.Rx)
+			}
+		}
+		out[a.Unmap().String()] = x
+	}
+	return out, nil
+}
+
+// parseBFDPeers reads `show bfd peers json` into peer address -> status.
+func ParseBFDPeers(raw []byte) (map[string]string, error) {
+	sessions, err := parseBFDSessions(raw)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(sessions))
+	for a, x := range sessions {
+		out[a] = x.Status
+	}
+	return out, nil
+}
+
+// addBFD sets each peer's BFD state and timers from `show bfd peers json`; peers are left alone if it cannot be read.
+func AddBFD(peers []BGPPeer, raw []byte) {
+	sessions, err := parseBFDSessions(raw)
+	if err != nil {
+		return
+	}
+	for i := range peers {
+		x := sessions[peers[i].Peer]
+		peers[i].BFD, peers[i].BFDTimers = x.Status, x.Timers
+	}
+}
+
+// parseBGPSummary reads `show bgp summary json`, which has one object per
+// address family with a "peers" map.
+func ParseBGPSummary(raw []byte) ([]BGPPeer, error) {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return nil, err
+	}
+	var out []BGPPeer
+	for _, key := range []string{"ipv4Unicast", "ipv6Unicast"} {
+		blob, ok := top[key]
+		if !ok {
+			continue
+		}
+		var fam struct {
+			Peers map[string]struct {
+				RemoteAs uint32 `json:"remoteAs"`
+				State    string `json:"state"`
+				Uptime   string `json:"peerUptime"`
+				PfxRcd   int    `json:"pfxRcd"`
+				PfxSnt   int    `json:"pfxSnt"`
+			} `json:"peers"`
+		}
+		if err := json.Unmarshal(blob, &fam); err != nil {
+			return nil, err
+		}
+		af := "ipv4"
+		if key == "ipv6Unicast" {
+			af = "ipv6"
+		}
+		for peer, p := range fam.Peers {
+			up := ""
+			if p.State == "Established" {
+				up = p.Uptime
+			}
+			out = append(out, BGPPeer{Peer: peer, AF: af, RemoteAS: p.RemoteAs, State: p.State, Uptime: up, Sent: p.PfxSnt, Received: p.PfxRcd})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].AF != out[j].AF {
+			return out[i].AF < out[j].AF
+		}
+		return out[i].Peer < out[j].Peer
+	})
+	return out, nil
+}
+
+// BGPOperateArgs switches the BGP process (Peer empty) or one neighbor on or off.
+type BGPOperateArgs struct {
+	Peer    string `json:"peer,omitempty"`
+	Enabled bool   `json:"enabled"`
+}
+
+// ── anycast colour ───────────────────────────────────────────────────────────
+
+// anycastBGPStatus says how an announced anycast address looks given this node's BGP neighbors of its family:
+// green when every one of them has an established session, amber when at least one does and at least one does not,
+// red when none does (or none is configured, or FRR does not answer).  A neighbor that is disabled or still
+// connecting counts as not established.  known is false when FRR could not be asked.  kind says what red or amber
+// means ("" when green): down, none or partial; the drawing words its label from it.
+func anycastBGPStatus(addr string, nbrs []BGPNeighbor, peers []BGPPeer, known bool) (status, detail, kind string) {
+	af, label := "ipv4", "IPv4"
+	if ip, err := netip.ParseAddr(addr); err == nil && ip.Unmap().Is6() {
+		af, label = "ipv6", "IPv6"
+	}
+	if !known {
+		return "bad", "BGP is not answering: no session, so the address is not reachable", "down"
+	}
+	state := map[string]string{}
+	for _, p := range peers {
+		state[p.Peer] = p.State
+	}
+	var n, est int
+	for _, nb := range nbrs {
+		if ip, err := netip.ParseAddr(nb.Peer); err != nil || ip.Is6() != (af == "ipv6") {
+			continue
+		}
+		n++
+		if !nb.Disabled && state[nb.Peer] == "Established" {
+			est++
+		}
+	}
+	switch {
+	case n == 0:
+		return "bad", "No " + label + " BGP neighbor is configured: the address is not announced to anyone", "none"
+	case est == n:
+		return "ok", "", ""
+	case est > 0:
+		return "warn", fmt.Sprintf("%d of %d %s BGP neighbors are not established", n-est, n, label), "partial"
+	}
+	return "bad", "No " + label + " BGP neighbor is established: the address is not reachable", "down"
+}
+
+var BgpLive struct {
+	sync.Mutex
+	At    time.Time `json:"-"`
+	peers []BGPPeer
+	ok    bool
+}
+
+// liveBGPPeers is the neighbor list from FRR, kept for 3 s so a busy canvas does
+// not run vtysh on every poll.
+func LiveBGPPeers() ([]BGPPeer, bool) {
+	BgpLive.Lock()
+	defer BgpLive.Unlock()
+	if !BgpLive.At.IsZero() && time.Since(BgpLive.At) < 3*time.Second {
+		return BgpLive.peers, BgpLive.ok
+	}
+	BgpLive.At, BgpLive.peers, BgpLive.ok = time.Now(), nil, false
+	if _, err := os.Stat(FrrDir); err != nil {
+		return nil, false
+	}
+	if raw, err := VtyshBGP(); err == nil {
+		if p, err := ParseBGPSummary(raw); err == nil {
+			BgpLive.peers, BgpLive.ok = p, true
+		}
+	}
+	return BgpLive.peers, BgpLive.ok
+}

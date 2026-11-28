@@ -7,6 +7,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"dnsdir/internal/core"
 )
 
 // A gateway this node does not serve (another subnet, removed from it, paused here) has nothing of its own to show: no
@@ -19,7 +21,7 @@ var viaFetchTimeout = 4 * time.Second
 
 // servingPeers lists the nodes that can say how the gateway is doing, best first: those serving it well, then those
 // serving it degraded.  Empty when this node serves it itself or nobody does.
-func servingPeers(g CanvasGateway) []CanvasNode {
+func servingPeers(g core.CanvasGateway) []core.CanvasNode {
 	self := ""
 	for _, n := range g.Nodes {
 		if n.Self {
@@ -31,7 +33,7 @@ func servingPeers(g CanvasGateway) []CanvasNode {
 	default:
 		return nil // this node serves it (or is starting it): its own view is the picture
 	}
-	var ok, degraded []CanvasNode
+	var ok, degraded []core.CanvasNode
 	for _, n := range g.Nodes {
 		if n.Self || !n.Reachable || n.Excluded {
 			continue
@@ -43,36 +45,20 @@ func servingPeers(g CanvasGateway) []CanvasNode {
 			degraded = append(degraded, n)
 		}
 	}
-	byAddr := func(l []CanvasNode) { sort.SliceStable(l, func(i, j int) bool { return l[i].Addr < l[j].Addr }) }
+	byAddr := func(l []core.CanvasNode) { sort.SliceStable(l, func(i, j int) bool { return l[i].Addr < l[j].Addr }) }
 	byAddr(ok)
 	byAddr(degraded)
 	return append(ok, degraded...)
 }
 
-// takeFrom puts the serving node's picture of the gateway in place of this node's: its colour, servers, domains, anycast
-// addresses, members and uptime; the cluster's nodes and everything about this node's own entry stay.
-func (g *CanvasGateway) takeFrom(p CanvasGateway, from CanvasNode) {
-	g.Status, g.Detail, g.Families, g.Servers, g.Fallback, g.UsingFallback, g.FallbackCheck = p.Status, p.Detail, p.Families, p.Servers, p.Fallback, p.UsingFallback, p.FallbackCheck
-	g.Members, g.Anycast, g.Uptime, g.LB, g.LBOwn, g.ECS = p.Members, p.Anycast, p.Uptime, p.LB, p.LBOwn, p.ECS
-	// the serving node's own entry is "local" to it, not to this node: nobody is this node here, or the
-	// page would put the controller mark (and the star) on the node it is open on
-	g.Members = make([]CanvasMember, len(p.Members))
-	copy(g.Members, p.Members)
-	for i := range g.Members {
-		g.Members[i].ViaLocal = g.Members[i].Local
-		g.Members[i].Local = false
-	}
-	g.Via, g.ViaAddr = from.Name, from.Addr
-}
-
 // viaServing replaces, in place, each gateway this node does not serve with the picture of a node that does.
-func (s *StatusServer) viaServing(ctx context.Context, groups []CanvasGateway) {
+func (s *StatusServer) ViaServing(ctx context.Context, groups []core.CanvasGateway) {
 	if s.mg == nil || s.mg.cl == nil {
 		return
 	}
-	ask := func(n CanvasNode) []CanvasGateway {
+	ask := func(n core.CanvasNode) []core.CanvasGateway {
 		var out struct {
-			Data []CanvasGateway `json:"data"`
+			Data []core.CanvasGateway `json:"data"`
 		}
 		if body := s.peerBody(n, "topology", "/api/canvas?own=1"); body == nil || json.Unmarshal(body, &out) != nil {
 			return nil
@@ -84,7 +70,7 @@ func (s *StatusServer) viaServing(ctx context.Context, groups []CanvasGateway) {
 		for _, n := range servingPeers(groups[i]) {
 			for _, p := range ask(n) {
 				if p.GroupID == groups[i].GroupID {
-					groups[i].takeFrom(p, n)
+					groups[i].TakeFrom(p, n)
 					break peers
 				}
 			}
@@ -114,7 +100,7 @@ type peerReply struct {
 
 // askPeerBody asks a node, over the cluster channel, for GET path.
 var askPeerBody = func(s *StatusServer, ctx context.Context, addr, user, path string) ([]byte, bool) {
-	resp, err := s.mg.cl.Relay(ctx, addr, proxyReq{User: user, Method: http.MethodGet, Path: path})
+	resp, err := s.mg.cl.Relay(ctx, addr, core.ProxyReq{User: user, Method: http.MethodGet, Path: path})
 	if err != nil || resp.Status != http.StatusOK {
 		return nil, false
 	}
@@ -122,7 +108,7 @@ var askPeerBody = func(s *StatusServer, ctx context.Context, addr, user, path st
 }
 
 // peerBody is the body of GET path on node n as last heard (nil: not heard, or too old to say how things are now).
-func (s *StatusServer) peerBody(n CanvasNode, user, path string) []byte {
+func (s *StatusServer) peerBody(n core.CanvasNode, user, path string) []byte {
 	key := n.Addr + "|" + path
 	peerReplyMu.Lock()
 	e := peerReplies[key]
@@ -140,7 +126,7 @@ func (s *StatusServer) peerBody(n CanvasNode, user, path string) []byte {
 			defer cancel()
 			body, good := askPeerBody(s, cctx, n.Addr, user, path)
 			if took := time.Since(t0); took > time.Second {
-				warnf("topology: node %s took %s to answer %s (answered: %v)", n.Addr, took.Round(100*time.Millisecond), path, good)
+				core.Warnf("topology: node %s took %s to answer %s (answered: %v)", n.Addr, took.Round(100*time.Millisecond), path, good)
 			}
 			peerReplyMu.Lock()
 			defer peerReplyMu.Unlock()

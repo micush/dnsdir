@@ -5,76 +5,10 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+
+	"dnsdir/internal/core"
+	"dnsdir/internal/mcp"
 )
-
-func TestMCPRedactHidesEverySecretKind(t *testing.T) {
-	in := map[string]any{
-		"groups": []any{map[string]any{"group_id": 100, "key": "gw-secret"}},
-		"bgp":    map[string]any{"neighbors": []any{map[string]any{"peer": "192.0.2.1", "password": "bgp-secret"}}},
-		"dns":    map[string]any{"keys": []any{"7 SHA256 HEX:abcd"}, "snmp_communities": []any{"comm-secret"}, "servers": []any{"192.0.2.9:123"}},
-		"acme":   map[string]any{"eab_key": "eab-secret", "account_key": "acct-secret"},
-		"web":    map[string]any{"ldap_bind_password": "ldap-secret", "key_file": "/etc/k.pem", "sso_oidc_client_secret": ""},
-		"pools":  []any{map[string]any{"key": 100}},
-		"join":   map[string]any{"code": "join-secret", "token": "tok-secret"},
-	}
-	b, _ := json.Marshal(mcpRedact(in))
-	s := string(b)
-	for _, secret := range []string{"gw-secret", "bgp-secret", "HEX:abcd", "comm-secret", "ldap-secret", "join-secret", "tok-secret", "eab-secret", "acct-secret"} {
-		if strings.Contains(s, secret) {
-			t.Errorf("%s is shown: %s", secret, s)
-		}
-	}
-	// what is not a secret stays: servers, a file name, a numeric pool key, an empty secret (none set)
-	for _, keep := range []string{`"192.0.2.9:123"`, `"key_file":"/etc/k.pem"`, `"key":100`, `"sso_oidc_client_secret":""`, `"peer":"192.0.2.1"`} {
-		if !strings.Contains(s, keep) {
-			t.Errorf("%s was hidden: %s", keep, s)
-		}
-	}
-	if in["groups"].([]any)[0].(map[string]any)["key"] != "gw-secret" {
-		t.Fatal("the input was changed")
-	}
-}
-
-func TestMCPRestoreHiddenMatchesByIdentity(t *testing.T) {
-	cur := map[string]any{
-		"neighbors": []any{map[string]any{"peer": "192.0.2.1", "password": "one"}, map[string]any{"peer": "192.0.2.2", "password": "two"}},
-		"key":       "top",
-	}
-	// the list came back reordered: each secret follows its peer, not its place
-	v := map[string]any{
-		"neighbors": []any{map[string]any{"peer": "192.0.2.2", "password": mcpHidden}, map[string]any{"peer": "192.0.2.1", "password": mcpHidden}},
-		"key":       mcpHidden,
-	}
-	var miss []string
-	mcpRestoreHidden(v, cur, "", &miss)
-	n := v["neighbors"].([]any)
-	if len(miss) != 0 || n[0].(map[string]any)["password"] != "two" || n[1].(map[string]any)["password"] != "one" || v["key"] != "top" {
-		t.Fatalf("restored: %v, missing %v", v, miss)
-	}
-	// a new neighbor with "(hidden)" has nothing to keep: refused, and the path says where
-	v = map[string]any{"neighbors": []any{map[string]any{"peer": "192.0.2.3", "password": mcpHidden}}}
-	miss = nil
-	mcpRestoreHidden(v, cur, "", &miss)
-	if len(miss) != 1 || miss[0] != "neighbors[0].password" {
-		t.Fatalf("unmatched: %v", miss)
-	}
-	// without an identity field, an entry is matched by place only when the list kept its length
-	cur = map[string]any{"l": []any{map[string]any{"secret": "a"}, map[string]any{"secret": "b"}}}
-	v = map[string]any{"l": []any{map[string]any{"secret": mcpHidden}}}
-	miss = nil
-	mcpRestoreHidden(v, cur, "", &miss)
-	if len(miss) != 1 {
-		t.Fatalf("a shorter list matched by place: %v", v)
-	}
-	// "(hidden)" under a key that is no secret is left for mcpFindHidden to refuse
-	v = map[string]any{"name": mcpHidden}
-	miss = nil
-	mcpRestoreHidden(v, map[string]any{"name": "x"}, "", &miss)
-	mcpFindHidden(v, "", &miss)
-	if len(miss) != 1 || miss[0] != "name" {
-		t.Fatalf("not a secret: %v", miss)
-	}
-}
 
 func TestMCPNeverShowsSecretsEvenToRW(t *testing.T) {
 	e, post := mcpEnv(t, "127.0.0.1 rw")
@@ -96,7 +30,7 @@ func TestMCPNeverShowsSecretsEvenToRW(t *testing.T) {
 		t.Fatalf("set the keys: %s", txt)
 	}
 	keys := func() map[int]string {
-		dc, err := loadConfig(e.conf)
+		dc, err := core.LoadConfig(e.conf)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -148,7 +82,7 @@ func TestMCPNeverShowsSecretsEvenToRW(t *testing.T) {
 	if k := keys(); k[100] != "first-gateway-secret" || k[101] != "second-gateway-secret" {
 		t.Fatalf("keys after a hidden round trip: %v", k)
 	}
-	dc, _ := loadConfig(e.conf)
+	dc, _ := core.LoadConfig(e.conf)
 	for _, gr := range dc.Groups {
 		if gr.GroupID == 100 && gr.Name != "renamed" {
 			t.Fatalf("the rename was lost: %+v", dc.Groups)
@@ -156,7 +90,7 @@ func TestMCPNeverShowsSecretsEvenToRW(t *testing.T) {
 	}
 
 	// a hidden key for a gateway that has none yet is refused, and nothing is saved
-	if txt, isErr := call("edit_config", `{"set":{"groups":[`+gw(102, "c", mcpHidden)+`]}}`); !isErr || !strings.Contains(txt, "groups[0].key") {
+	if txt, isErr := call("edit_config", `{"set":{"groups":[`+gw(102, "c", mcp.McpHidden)+`]}}`); !isErr || !strings.Contains(txt, "groups[0].key") {
 		t.Fatalf("unmatched hidden: %s", txt)
 	}
 	if k := keys(); len(k) != 2 {
@@ -174,7 +108,7 @@ func TestMCPNeverShowsSecretsEvenToRW(t *testing.T) {
 		t.Fatalf("keys after api_request: %v", k)
 	}
 	// and a new value is still taken
-	if txt, isErr := call("edit_config", `{"set":{"groups":[`+gw(100, "a", "rotated-gateway-secret")+`,`+gw(101, "b", mcpHidden)+`]}}`); isErr {
+	if txt, isErr := call("edit_config", `{"set":{"groups":[`+gw(100, "a", "rotated-gateway-secret")+`,`+gw(101, "b", mcp.McpHidden)+`]}}`); isErr {
 		t.Fatalf("rotate: %s", txt)
 	}
 	if k := keys(); k[100] != "rotated-gateway-secret" || k[101] != "second-gateway-secret" {

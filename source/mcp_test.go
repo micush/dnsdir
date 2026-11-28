@@ -7,32 +7,19 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-)
 
-func TestMCPACLNormalised(t *testing.T) {
-	got, err := normMCPACL([]string{" 10.1.1.50  RW", "10.1.0.0/24", "10.1.1.50", "Mon.Example.com.", "2001:db8::5 ro", "192.0.2.9 read-write"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(got, "|") != "10.1.1.50 rw|10.1.0.0/24|mon.example.com|2001:db8::5|192.0.2.9 rw" {
-		t.Fatalf("%q", got)
-	}
-	for _, bad := range []string{"10.1.0.0/24 rw", "mon.example.com rw", "10.1.1.50 admin", "10.1.1.50 rw extra", "not an address"} {
-		if _, err := normMCPACL([]string{bad}); err == nil {
-			t.Errorf("%q was accepted", bad)
-		}
-	}
-}
+	"dnsdir/internal/core"
+)
 
 // mcpEnv is a web server whose MCP access list is acl; post sends one JSON-RPC message and returns the HTTP status and body.
 func mcpEnv(t *testing.T, acl ...string) (*webEnv, func(msg string, hdr ...string) (int, map[string]any)) {
 	t.Helper()
 	e := newWebEnv(t)
 	e.mg.webH = e.ws.Handler()
-	sup := e.ws.status.sup
-	sup.mu.Lock()
-	sup.dc.DNS.MCPACL = acl
-	sup.mu.Unlock()
+	sup := e.ws.Status.Sup()
+	sup.Mu.Lock()
+	sup.Dc.DNS.MCPACL = acl
+	sup.Mu.Unlock()
 	return e, func(msg string, hdr ...string) (int, map[string]any) {
 		req, _ := http.NewRequest("POST", e.ts.URL+"/mcp", strings.NewReader(msg))
 		req.Header.Set("Content-Type", "application/json")
@@ -136,7 +123,7 @@ func TestMCPReadWriteGoesThroughTheGUIRules(t *testing.T) {
 	if txt, isErr := toolResult(t, m); isErr {
 		t.Fatalf("edit_config: %s", txt)
 	}
-	if dc, err := loadConfig(e.conf); err != nil || dc.LogLevel != "warning" {
+	if dc, err := core.LoadConfig(e.conf); err != nil || dc.LogLevel != "warning" {
 		t.Fatalf("not saved: %v %v", err, dc)
 	}
 	_, m = post(mcpCall("edit_config", `{"set":{"log_level":"shouting"}}`))

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+
+	"dnsdir/internal/core"
 )
 
 // The Monitor ▸ Gateways page lists the election of every gateway.  A node only runs the elections of the gateways it
@@ -13,12 +15,12 @@ import (
 
 // takeGatewayRows adds the rows of group gid (every address family) from a serving node's answer to gs, as that node
 // shows them but with nobody marked local, and returns the result in group order.
-func takeGatewayRows(gs, from []GatewayGroup, gid int) []GatewayGroup {
+func takeGatewayRows(gs, from []core.GatewayGroup, gid int) []core.GatewayGroup {
 	for _, g := range from {
 		if g.GroupID != gid {
 			continue
 		}
-		ms := make([]GatewayMember, len(g.Members))
+		ms := make([]core.GatewayMember, len(g.Members))
 		copy(ms, g.Members)
 		for i := range ms {
 			ms[i].Local = false
@@ -36,7 +38,7 @@ func takeGatewayRows(gs, from []GatewayGroup, gid int) []GatewayGroup {
 }
 
 // gatewaysVia fills in the gateways this node does not run from a node that serves them.
-func (s *StatusServer) gatewaysVia(ctx context.Context, gs []GatewayGroup) []GatewayGroup {
+func (s *StatusServer) GatewaysVia(ctx context.Context, gs []core.GatewayGroup) []core.GatewayGroup {
 	if s.mg == nil || s.mg.cl == nil {
 		return gs
 	}
@@ -44,16 +46,16 @@ func (s *StatusServer) gatewaysVia(ctx context.Context, gs []GatewayGroup) []Gat
 	for _, g := range gs {
 		have[g.GroupID] = true
 	}
-	ask := func(n CanvasNode) []GatewayGroup {
+	ask := func(n core.CanvasNode) []core.GatewayGroup {
 		var out struct {
-			Data []GatewayGroup `json:"data"`
+			Data []core.GatewayGroup `json:"data"`
 		}
 		if body := s.peerBody(n, "gateways", "/api/gateways?own=1"); body == nil || json.Unmarshal(body, &out) != nil {
 			return nil
 		}
 		return out.Data
 	}
-	for _, cg := range s.canvasGroups() {
+	for _, cg := range s.CanvasGroups() {
 		if have[cg.GroupID] {
 			continue
 		}

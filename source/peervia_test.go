@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"dnsdir/internal/core"
 )
 
 func resetPeerReplies(t *testing.T) (restore func()) {
@@ -31,7 +33,7 @@ func TestPeerBodyDoesNotWaitForADeadNodeTwice(t *testing.T) {
 		return nil, false
 	}
 	s := &StatusServer{}
-	n := CanvasNode{Addr: "10.9.9.9:1"}
+	n := core.CanvasNode{Addr: "10.9.9.9:1"}
 	t0 := time.Now()
 	if b := s.peerBody(n, "x", "/api/x?own=1"); b != nil {
 		t.Fatalf("got %q from a node that did not answer", b)
@@ -76,7 +78,7 @@ func TestPeerBodyKeepsAGoodAnswer(t *testing.T) {
 		return []byte(`{"data":[]}`), true
 	}
 	s := &StatusServer{}
-	n := CanvasNode{Addr: "10.9.9.8:1"}
+	n := core.CanvasNode{Addr: "10.9.9.8:1"}
 	for i := 0; i < 6; i++ {
 		if b := s.peerBody(n, "x", "/api/x?own=1"); string(b) != `{"data":[]}` {
 			t.Fatalf("ask %d: %q", i+1, b)

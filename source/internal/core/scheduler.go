@@ -1,0 +1,644 @@
+package core
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// The scheduler (Operate ▸ Scheduler): tasks that run on every node of the cluster, or on chosen nodes, at times given
+// as hourly / daily / weekly / monthly / yearly rules, including "the 3rd Saturday of every month".  A task also has an
+// window: it is due at its scheduled time (At), and each node runs it at a time of its own somewhere between then and
+// the end of the window (To), so the nodes do not all act at once.  The task list is part of the shared settings (DNSConfig.Schedule,
+// replicated like the rest); every node works out for itself what is due, so a node that is down only misses its own runs.
+// The history of what ran is kept per node.
+
+// SchedTask is one task.
+type SchedTask struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Disabled bool   `json:"disabled,omitempty"`
+	// Action is one of schedActions, or "shell" with Command.
+	Action     string `json:"action"`
+	Command    string `json:"command,omitempty"`
+	TimeoutSec int    `json:"timeout_sec,omitempty"` // shell: stopped after this long (default 300)
+	// IgnoreExit (shell): a command that ran and exited with any status counts as done; only a command that could not start
+	// or was stopped by the time limit fails.
+	IgnoreExit bool `json:"ignore_exit,omitempty"`
+	// Nodes are the node IDs that run it; empty means every node.
+	Nodes []string `json:"nodes,omitempty"`
+	// Freq is once, hourly, daily, weekly, monthly or yearly; Every N of them (0 or 1 = each).  A once task runs on Date
+	// ("YYYY-MM-DD", UTC) at At, one time only.
+	Freq  string `json:"freq"`
+	Date  string `json:"date,omitempty"`
+	Every int    `json:"every,omitempty"`
+	// At is the time of day, "HH:MM[:SS]"; for an hourly task only the minute and second count.
+	At string `json:"at,omitempty"`
+	// Days (weekly): 0 = Sunday … 6 = Saturday.
+	Days []int `json:"days,omitempty"`
+	// Day (monthly, yearly): the day of the month, 1-31, or -1 for the last.  With Nth set it is not used: the day is the
+	// Nth (1-4, or -1 for the last) Weekday (0 = Sunday) of the month.
+	Day int `json:"day,omitempty"`
+	// Nths and Weekdays (monthly, yearly): when Nths is set the days are the given occurrences (1-4, or -1 for the last)
+	// of the given weekdays (0 = Sunday) of the month, e.g. the 2nd and 3rd Saturday and Sunday (the task runs once a month, on the first of those days).
+	Nths     []int `json:"nths,omitempty"`
+	Weekdays []int `json:"weekdays,omitempty"`
+	// Nth and Weekday are the older single form; validate folds them into Nths and Weekdays.
+	Nth     int `json:"nth,omitempty"`
+	Weekday int `json:"weekday,omitempty"`
+	// Month (yearly): 1-12.
+	Month int `json:"month,omitempty"`
+	// TZ is no longer used: every time is UTC.  The field stays so older settings still load; validate clears it.
+	TZ string `json:"tz,omitempty"`
+	// WindowSec is the offset window: each node runs the task at the scheduled time plus a time of its own between 0 and
+	// this many seconds.
+	WindowSec int `json:"window_sec,omitempty"`
+	// Until ("HH:MM", optional) ends the window: the task runs between At and Until (the next day when Until is not later
+	// than At).  An hourly task's Until is a minute past the hour ("00:MM"), at most 59 minutes after At.  validate turns
+	// it into WindowSec.  A task saved by an older version may have a WindowSec and no Until: it keeps working.
+	Until string `json:"until,omitempty"`
+	// EachDay (with Nths and Weekdays) runs the task on every matching day of the month instead of only the first one.
+	EachDay bool `json:"each_day,omitempty"`
+	// PickDay (with Nths and Weekdays) runs the task on one of the matching days of the month, a different one on each
+	// node (chosen from the node, the task and the month), so the nodes do not all act on the same day.
+	PickDay bool `json:"pick_day,omitempty"`
+	// Months (1 = January) limits a daily, weekly or monthly task to those months of the year (April to October: 4 to 10).
+	// Empty means every month.  validate drops it from other frequencies and when it names all twelve.
+	Months []int `json:"months,omitempty"`
+}
+
+const maxSchedTasks = 200
+
+const maxSchedWindow = 7 * 24 * 3600
+
+const maxSchedCommand = 4096
+
+// schedActions are the built-in actions.  The first is the label shown in the page.
+var SchedActions = map[string]string{
+	"dnsdir_restart": "Restart dnsdir",
+	"cache_clear":    "Empty the answer cache",
+	"node_pause":     "Pause this node",
+	"node_resume":    "Resume this node",
+	"stats_clear":    "Clear the statistics",
+	"update_online":  "Update from online",
+	"node_reboot":    "Reboot this node",
+	// on the primary only, and only when the certificate is due: safe to leave on every node (acmemgr.go)
+	"certificate_renew": "Renew the automatic certificate",
+	// to every backup server of Configure ▸ Backup; the task's history says how it went (backup.go)
+	"backup": "Back up this node",
+}
+
+var schedEveryMax = map[string]int{"once": 1, "hourly": 720, "daily": 366, "weekly": 52, "monthly": 24, "yearly": 10}
+
+// loc is UTC: the scheduler works in UTC on every node.
+func (t *SchedTask) loc() *time.Location { return time.UTC }
+
+func parseSchedAt(s string) (h, m, sec int, err error) {
+	parts := strings.Split(s, ":")
+	if len(parts) < 2 || len(parts) > 3 {
+		return 0, 0, 0, fmt.Errorf("the time %q must be HH:MM or HH:MM:SS", s)
+	}
+	n := make([]int, 3)
+	for i, p := range parts {
+		v, e := strconv.Atoi(p)
+		if e != nil || v < 0 || len(p) > 2 {
+			return 0, 0, 0, fmt.Errorf("the time %q must be HH:MM or HH:MM:SS", s)
+		}
+		n[i] = v
+	}
+	if n[0] > 23 || n[1] > 59 || n[2] > 59 {
+		return 0, 0, 0, fmt.Errorf("the time %q is not a time of day", s)
+	}
+	return n[0], n[1], n[2], nil
+}
+
+// validate checks the task and fills in what was left out.
+func (t *SchedTask) Validate() error {
+	t.Name = strings.TrimSpace(t.Name)
+	if t.ID == "" {
+		t.ID = RandHex(6)
+	}
+	for _, c := range t.ID {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') || len(t.ID) > 40 {
+			return fmt.Errorf("scheduler: bad task id %q", t.ID)
+		}
+	}
+	if t.Name == "" || len(t.Name) > 80 {
+		return errors.New("scheduler: a task needs a name of up to 80 characters")
+	}
+	switch {
+	case t.Action == "shell":
+		t.Command = strings.TrimSpace(t.Command)
+		if t.Command == "" {
+			return fmt.Errorf("scheduler: %q: the shell command is empty", t.Name)
+		}
+		if len(t.Command) > maxSchedCommand {
+			return fmt.Errorf("scheduler: %q: the command is longer than %d characters", t.Name, maxSchedCommand)
+		}
+		if t.TimeoutSec == 0 {
+			t.TimeoutSec = 300
+		}
+		if t.TimeoutSec < 1 || t.TimeoutSec > 86400 {
+			return fmt.Errorf("scheduler: %q: the time limit must be 1 to 86400 seconds", t.Name)
+		}
+	case SchedActions[t.Action] != "":
+		t.Command, t.TimeoutSec, t.IgnoreExit = "", 0, false
+	default:
+		return fmt.Errorf("scheduler: %q: unknown action %q", t.Name, t.Action)
+	}
+	if t.WindowSec < 0 || t.WindowSec > maxSchedWindow {
+		return fmt.Errorf("scheduler: %q: the offset window must be 0 to %d seconds", t.Name, maxSchedWindow)
+	}
+	max, ok := schedEveryMax[t.Freq]
+	if !ok {
+		return fmt.Errorf("scheduler: %q: the frequency must be once, hourly, daily, weekly, monthly or yearly", t.Name)
+	}
+	if t.Every < 0 || t.Every > max {
+		return fmt.Errorf("scheduler: %q: every N %s: N must be 1 to %d", t.Name, strings.TrimSuffix(t.Freq, "ly"), max)
+	}
+	if t.Every == 1 {
+		t.Every = 0
+	}
+	if t.At == "" {
+		t.At = "00:00:00"
+	}
+	h, m, s, err := parseSchedAt(t.At)
+	if err != nil {
+		return fmt.Errorf("scheduler: %q: %v", t.Name, err)
+	}
+	t.At = fmt.Sprintf("%02d:%02d:%02d", h, m, s)
+	if t.Until != "" {
+		uh, um, _, err := parseSchedAt(t.Until)
+		if err != nil {
+			return fmt.Errorf("scheduler: %q: until: %v", t.Name, err)
+		}
+		t.Until = fmt.Sprintf("%02d:%02d", uh, um)
+		w := (uh*3600 + um*60) - (h*3600 + m*60 + s)
+		if t.Freq == "hourly" {
+			// an hourly task's To is a minute past the hour (only the minute counts), and the window is shorter than an hour
+			t.Until = fmt.Sprintf("00:%02d", um)
+			w = um*60 - (m*60 + s)
+			if w == 0 {
+				return fmt.Errorf("scheduler: %q: the To minute must differ from the At minute (the window is at most 59 minutes)", t.Name)
+			}
+			if w < 0 {
+				w += 3600
+			}
+		} else if w <= 0 {
+			w += 24 * 3600
+		}
+		if w > maxSchedWindow {
+			return fmt.Errorf("scheduler: %q: the window is too long", t.Name)
+		}
+		t.WindowSec = w
+	}
+	t.TZ = ""
+	if t.Freq == "once" {
+		d, err := time.Parse("2006-01-02", t.Date)
+		if err != nil {
+			return fmt.Errorf("scheduler: %q: a one-time task needs a date, YYYY-MM-DD", t.Name)
+		}
+		t.Date = d.Format("2006-01-02")
+	} else {
+		t.Date = ""
+	}
+	// the fields of the other frequencies are dropped, so a copy of a task compares equal to the original
+	days := t.Days
+	t.Days = nil
+	switch t.Freq {
+	case "weekly":
+		if len(days) == 0 {
+			return fmt.Errorf("scheduler: %q: pick at least one day of the week", t.Name)
+		}
+		seen := map[int]bool{}
+		for _, d := range days {
+			if d < 0 || d > 6 {
+				return fmt.Errorf("scheduler: %q: a day of the week is 0 (Sunday) to 6 (Saturday)", t.Name)
+			}
+			if !seen[d] {
+				seen[d] = true
+				t.Days = append(t.Days, d)
+			}
+		}
+		sort.Ints(t.Days)
+	}
+	if t.Nth != 0 { // the older single form
+		t.Nths, t.Weekdays = []int{t.Nth}, []int{t.Weekday}
+	}
+	t.Nth, t.Weekday = 0, 0
+	if len(t.Nths) == 0 || t.Freq != "monthly" && t.Freq != "yearly" {
+		t.EachDay, t.PickDay = false, false
+	}
+	if t.Freq == "daily" || t.Freq == "weekly" || t.Freq == "monthly" {
+		seen := map[int]bool{}
+		var ms []int
+		for _, m := range t.Months {
+			if m < 1 || m > 12 {
+				return fmt.Errorf("scheduler: %q: a month is 1 (January) to 12 (December)", t.Name)
+			}
+			if !seen[m] {
+				seen[m] = true
+				ms = append(ms, m)
+			}
+		}
+		sort.Ints(ms)
+		if len(ms) == 12 {
+			ms = nil
+		}
+		t.Months = ms
+	} else {
+		t.Months = nil
+	}
+	if t.EachDay && t.PickDay {
+		return fmt.Errorf("scheduler: %q: run on each of the days, or on one day chosen per node, not both", t.Name)
+	}
+	nths, wds := t.Nths, t.Weekdays
+	t.Nths, t.Weekdays = nil, nil
+	if t.Freq != "monthly" && t.Freq != "yearly" {
+		t.Day = 0
+	} else if len(nths) > 0 {
+		seen := map[int]bool{}
+		for _, n := range nths {
+			if !(n >= 1 && n <= 4 || n == -1) {
+				return fmt.Errorf("scheduler: %q: an occurrence is the 1st to 4th or the last", t.Name)
+			}
+			if !seen[n] {
+				seen[n] = true
+				t.Nths = append(t.Nths, n)
+			}
+		}
+		sort.Slice(t.Nths, func(i, j int) bool { return (t.Nths[i]+9)%10 < (t.Nths[j]+9)%10 }) // 1,2,3,4,last
+		if len(wds) == 0 {
+			return fmt.Errorf("scheduler: %q: pick at least one weekday", t.Name)
+		}
+		seenW := map[int]bool{}
+		for _, d := range wds {
+			if d < 0 || d > 6 {
+				return fmt.Errorf("scheduler: %q: a weekday is 0 (Sunday) to 6 (Saturday)", t.Name)
+			}
+			if !seenW[d] {
+				seenW[d] = true
+				t.Weekdays = append(t.Weekdays, d)
+			}
+		}
+		sort.Ints(t.Weekdays)
+		t.Day = 0
+	} else {
+		if t.Day == 0 {
+			t.Day = 1
+		}
+		if !(t.Day >= 1 && t.Day <= 31 || t.Day == -1) {
+			return fmt.Errorf("scheduler: %q: the day of the month is 1 to 31, or -1 for the last", t.Name)
+		}
+	}
+	if t.Freq == "yearly" {
+		if t.Month < 1 || t.Month > 12 {
+			return fmt.Errorf("scheduler: %q: a yearly task needs a month, 1 to 12", t.Name)
+		}
+	} else {
+		t.Month = 0
+	}
+	ids, err := cleanNodeIDs(t.Nodes)
+	if err != nil {
+		return fmt.Errorf("scheduler: %q: %v", t.Name, err)
+	}
+	t.Nodes = ids
+	return nil
+}
+
+// validateSchedule checks the whole list (names and ids must be unique).
+func ValidateSchedule(l []SchedTask) error {
+	if len(l) > maxSchedTasks {
+		return fmt.Errorf("scheduler: at most %d tasks", maxSchedTasks)
+	}
+	ids, names := map[string]bool{}, map[string]bool{}
+	for i := range l {
+		if err := l[i].Validate(); err != nil {
+			return err
+		}
+		if ids[l[i].ID] {
+			l[i].ID = RandHex(6)
+		}
+		ids[l[i].ID] = true
+		if names[strings.ToLower(l[i].Name)] {
+			return fmt.Errorf("scheduler: two tasks are called %q", l[i].Name)
+		}
+		names[strings.ToLower(l[i].Name)] = true
+	}
+	return nil
+}
+
+func daysIn(y int, m time.Month) int { return time.Date(y, m+1, 0, 0, 0, 0, 0, time.UTC).Day() }
+
+// dayIndex counts the calendar days since 1970-01-01 of the date in its own zone.
+func dayIndex(t time.Time) int {
+	y, m, d := t.Date()
+	return int(time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400)
+}
+
+// nthDay says whether day dd of the month is one of the weekdays in the given occurrences (Nths and Weekdays).
+func (t *SchedTask) nthDay(y int, m time.Month, dd int) bool {
+	d := time.Date(y, m, dd, 0, 0, 0, 0, time.UTC)
+	ok := false
+	for _, w := range t.Weekdays {
+		if int(d.Weekday()) == w {
+			ok = true
+		}
+	}
+	if !ok {
+		return false
+	}
+	for _, n := range t.Nths {
+		if n == -1 && dd+7 > daysIn(y, m) || n > 0 && (dd-1)/7+1 == n {
+			return true
+		}
+	}
+	return false
+}
+
+// dayMatches says whether the date is one of the days the task is on (not looking at Every or the time of day).
+func (t *SchedTask) dayMatches(d time.Time) bool {
+	y, m, dd := d.Date()
+	dim := daysIn(y, m)
+	if len(t.Months) > 0 && (t.Freq == "daily" || t.Freq == "weekly" || t.Freq == "monthly") {
+		in := false
+		for _, mo := range t.Months {
+			if time.Month(mo) == m {
+				in = true
+			}
+		}
+		if !in {
+			return false
+		}
+	}
+	byDay := func() bool {
+		if len(t.Nths) > 0 {
+			// Several ordinals/weekdays name the days a run may happen on; it runs once a month, on the first of them.
+			if !t.nthDay(y, m, dd) {
+				return false
+			}
+			for e := 1; e < dd && !t.EachDay && !t.PickDay; e++ {
+				if t.nthDay(y, m, e) {
+					return false
+				}
+			}
+			return true
+		}
+		if t.Day == -1 {
+			return dd == dim
+		}
+		return dd == min(t.Day, dim) // the 31st on a 30-day month is the 30th
+	}
+	every := max(t.Every, 1)
+	switch t.Freq {
+	case "once":
+		return d.Format("2006-01-02") == t.Date
+	case "daily":
+		return dayIndex(d)%every == 0
+	case "weekly":
+		if (dayIndex(d)+4)/7%every != 0 { // weeks run Sunday to Saturday
+			return false
+		}
+		for _, w := range t.Days {
+			if int(d.Weekday()) == w {
+				return true
+			}
+		}
+		return false
+	case "monthly":
+		return ((y-1970)*12+int(m)-1)%every == 0 && byDay()
+	case "yearly":
+		return (y-1970)%every == 0 && int(m) == t.Month && byDay()
+	}
+	return false
+}
+
+// bases lists the scheduled times (before any offset) in [from, to], oldest first.
+func (t *SchedTask) bases(from, to time.Time) []time.Time {
+	var out []time.Time
+	if to.Before(from) {
+		return nil
+	}
+	_, atm, ats, _ := parseSchedAt(t.At)
+	if t.Freq == "hourly" {
+		every := int64(max(t.Every, 1))
+		for h := from.Unix()/3600 - 1; h <= to.Unix()/3600; h++ {
+			if h%every != 0 {
+				continue
+			}
+			c := time.Unix(h*3600+int64(atm*60+ats), 0)
+			if !c.Before(from) && !c.After(to) {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	hh, mm, ss, _ := parseSchedAt(t.At)
+	loc := t.loc()
+	d := from.In(loc).AddDate(0, 0, -1)
+	end := to.In(loc).AddDate(0, 0, 1)
+	for d.Before(end) {
+		if t.dayMatches(d) {
+			y, m, dd := d.Date()
+			c := time.Date(y, m, dd, hh, mm, ss, 0, loc)
+			if !c.Before(from) && !c.After(to) {
+				out = append(out, c)
+			}
+		}
+		d = d.AddDate(0, 0, 1)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Before(out[j]) })
+	return out
+}
+
+// pickedBy says whether this node runs the occurrence b: always, except for a PickDay task, where each node runs only
+// on its own one of the matching days of the month (the same one every time it is asked).
+func (t *SchedTask) pickedBy(node string, b time.Time) bool {
+	if !t.PickDay {
+		return true
+	}
+	y, m, _ := b.Date()
+	var days []int
+	for d := 1; d <= daysIn(y, m); d++ {
+		if t.dayMatches(time.Date(y, m, d, 0, 0, 0, 0, time.UTC)) {
+			days = append(days, d)
+		}
+	}
+	if len(days) == 0 {
+		return true
+	}
+	h := sha256.Sum256([]byte(node + "|" + t.ID + "|day|" + b.Format("2006-01")))
+	return b.Day() == days[binary.BigEndian.Uint64(h[:8])%uint64(len(days))]
+}
+
+// basesFor is bases as this node sees them: for a PickDay task only the occurrences on the node's own day.
+func (t *SchedTask) BasesFor(node string, from, to time.Time) []time.Time {
+	all := t.bases(from, to)
+	if !t.PickDay {
+		return all
+	}
+	var out []time.Time
+	for _, b := range all {
+		if t.pickedBy(node, b) {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// nextFor is next for this node.
+func (t *SchedTask) NextFor(node string, t0 time.Time) time.Time {
+	for i := 0; i < 80; i++ {
+		from := t0.Add(time.Duration(i) * 60 * 24 * time.Hour)
+		for _, b := range t.BasesFor(node, from, from.Add(60*24*time.Hour)) {
+			if b.After(t0) {
+				return b
+			}
+		}
+	}
+	return time.Time{}
+}
+
+// next is the first scheduled time after t0 (zero when there is none in the next twelve years).
+func (t *SchedTask) next(t0 time.Time) time.Time {
+	for i := 0; i < 80; i++ {
+		from := t0.Add(time.Duration(i) * 60 * 24 * time.Hour)
+		for _, b := range t.bases(from, from.Add(60*24*time.Hour)) {
+			if b.After(t0) {
+				return b
+			}
+		}
+	}
+	return time.Time{}
+}
+
+// appliesTo says whether the node runs the task.
+func (t *SchedTask) AppliesTo(nodeID string) bool {
+	return len(t.Nodes) == 0 || ContainsStr(t.Nodes, nodeID)
+}
+
+// describe is the schedule in words, for the list.
+func (t *SchedTask) Describe() string {
+	every := func(unit string) string {
+		if t.Every > 1 {
+			return fmt.Sprintf("every %d %ss", t.Every, unit)
+		}
+		return "every " + unit
+	}
+	ord := map[int]string{1: "1st", 2: "2nd", 3: "3rd", 4: "4th", -1: "last"}
+	wd := []string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
+	mon := []string{"", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}
+	day := func() string {
+		if len(t.Nths) > 0 {
+			var o, w []string
+			for _, n := range t.Nths {
+				o = append(o, ord[n])
+			}
+			for _, d := range t.Weekdays {
+				w = append(w, wd[d])
+			}
+			switch {
+			case len(t.Nths)*len(t.Weekdays) == 1:
+				return "the " + joinOr(o) + " " + joinOr(w)
+			case t.EachDay:
+				return "each of the " + joinOr(o) + " " + joinOr(w) + "s"
+			case t.PickDay:
+				return "one day per node out of the " + joinOr(o) + " " + joinOr(w) + "s"
+			}
+			return "the first of the " + joinOr(o) + " " + joinOr(w) + "s"
+		}
+		if t.Day == -1 {
+			return "the last day"
+		}
+		return "day " + strconv.Itoa(t.Day)
+	}
+	_, m, s, _ := parseSchedAt(t.At)
+	at := t.At
+	if strings.HasSuffix(at, ":00") {
+		at = at[:len(at)-3]
+	}
+	var out string
+	switch t.Freq {
+	case "hourly":
+		out = fmt.Sprintf("%s at %d min %d s past the hour", every("hour"), m, s)
+		if s == 0 {
+			out = fmt.Sprintf("%s at minute %d", every("hour"), m)
+		}
+	case "once":
+		out = "once on " + t.Date + " at " + at
+	case "daily":
+		out = every("day") + " at " + at
+	case "weekly":
+		names := make([]string, len(t.Days))
+		for i, d := range t.Days {
+			names[i] = wd[d][:3]
+		}
+		out = every("week") + " on " + strings.Join(names, ", ") + " at " + at
+	case "monthly":
+		out = every("month") + ", " + day() + " at " + at
+	case "yearly":
+		out = every("year") + ", " + day() + " of " + mon[t.Month] + " at " + at
+	}
+	if t.Until != "" && t.Freq == "hourly" {
+		_, um, _, _ := parseSchedAt(t.Until)
+		out = fmt.Sprintf("%s between minute %d and minute %d", every("hour"), m, um)
+	} else if t.Until != "" {
+		out += " to " + t.Until
+		out = strings.Replace(out, " at "+at+" to ", " between "+at+" and ", 1) + " UTC"
+	} else {
+		if t.Freq != "hourly" {
+			out = strings.Replace(out, " at "+at, " at "+at+" UTC", 1)
+		}
+		if t.WindowSec > 0 {
+			out += ", within " + fmtSchedWindow(t.WindowSec)
+		}
+	}
+	if len(t.Months) > 0 {
+		out += ", " + monthsText(t.Months)
+	}
+	return out
+}
+
+// monthsText names the months of a task: "April to October" for a run of three or more, else "March and May".
+func monthsText(ms []int) string {
+	names := []string{"", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}
+	n := len(ms)
+	switch {
+	case n == 1:
+		return names[ms[0]]
+	case n >= 3 && ms[n-1]-ms[0] == n-1:
+		return names[ms[0]] + " to " + names[ms[n-1]]
+	}
+	var l []string
+	for _, m := range ms {
+		l = append(l, names[m])
+	}
+	return strings.Join(l[:n-1], ", ") + " and " + l[n-1]
+}
+
+// joinOr lists "a", "a or b", "a, b or c".
+func joinOr(l []string) string {
+	if len(l) < 2 {
+		return strings.Join(l, "")
+	}
+	return strings.Join(l[:len(l)-1], ", ") + " or " + l[len(l)-1]
+}
+
+func fmtSchedWindow(sec int) string {
+	var p []string
+	for _, u := range []struct {
+		n int
+		s string
+	}{{86400, "d"}, {3600, "h"}, {60, "m"}, {1, "s"}} {
+		if sec >= u.n {
+			p = append(p, strconv.Itoa(sec/u.n)+u.s)
+			sec %= u.n
+		}
+	}
+	return strings.Join(p, " ")
+}

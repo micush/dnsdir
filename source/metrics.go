@@ -2,54 +2,12 @@ package main
 
 import (
 	"fmt"
-	"net/http"
-	"net/netip"
 	"sort"
 	"strings"
 	"time"
+
+	"dnsdir/internal/core"
 )
-
-// /metrics: this node's counters in the Prometheus text format, on the web GUI port (Configure ▸ Monitoring ▸ Metrics).
-// It is always there, but only the sources in MetricsACL may read it (an empty list is nobody, and the list is empty until
-// it is filled in); there is no login, Prometheus cannot fill in a form.  The source is the address of the connection, never a header.
-// Only counts and states are written, no client or domain names.
-
-// metricsAllowed says whether a request from this address may read /metrics.
-func (s *Supervisor) metricsAllowed(from netip.Addr) bool {
-	s.mu.Lock()
-	var acl []string
-	if s.dc != nil {
-		acl = s.dc.DNS.MetricsACL
-	}
-	s.mu.Unlock()
-	return inNets(s.metricsNets(acl), from.Unmap())
-}
-
-// metricsNets is the list as networks.  Host names in it are looked up again after a minute, not for every request.
-func (s *Supervisor) metricsNets(acl []string) []netip.Prefix {
-	key := strings.Join(acl, ",")
-	s.metricsMu.Lock()
-	defer s.metricsMu.Unlock()
-	if s.metricsKey == key && time.Since(s.metricsAt) < time.Minute {
-		return s.metricsCache
-	}
-	s.metricsKey, s.metricsAt, s.metricsCache = key, time.Now(), expandACL(acl)
-	return s.metricsCache
-}
-
-func (w *WebServer) handleMetrics(rw http.ResponseWriter, r *http.Request) {
-	ap, err := netip.ParseAddrPort(r.RemoteAddr)
-	if err != nil {
-		http.NotFound(rw, r)
-		return
-	}
-	if !w.status.sup.metricsAllowed(ap.Addr()) {
-		http.Error(rw, "forbidden", http.StatusForbidden)
-		return
-	}
-	rw.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-	_, _ = rw.Write([]byte(w.status.metricsText()))
-}
 
 type metricsOut struct {
 	b    strings.Builder
@@ -68,17 +26,17 @@ func (m *metricsOut) add(name, kind, help string, labels string, v float64) {
 }
 
 // cert writes when a certificate runs out: as a time (for dashboards) and as seconds left (for alerts; negative once it has).
-func (m *metricsOut) cert(notAfterName, leftName, which string, cm *CertManager) {
+func (m *metricsOut) cert(notAfterName, leftName, which string, cm *core.CertManager) {
 	if cm == nil {
 		return
 	}
-	lc, err := cm.current(false)
-	if err != nil || lc == nil || lc.info.NotAfter.IsZero() {
+	lc, err := cm.Current(false)
+	if err != nil || lc == nil || lc.Info.NotAfter.IsZero() {
 		return
 	}
 	l := promLabel("certificate", which)
-	m.add(notAfterName, "gauge", "When the certificate runs out (unix time).", l, float64(lc.info.NotAfter.Unix()))
-	m.add(leftName, "gauge", "Seconds until the certificate runs out (negative once it has).", l, time.Until(lc.info.NotAfter).Seconds())
+	m.add(notAfterName, "gauge", "When the certificate runs out (unix time).", l, float64(lc.Info.NotAfter.Unix()))
+	m.add(leftName, "gauge", "Seconds until the certificate runs out (negative once it has).", l, time.Until(lc.Info.NotAfter).Seconds())
 }
 
 func promLabel(k, v string) string {
@@ -94,19 +52,19 @@ func b2f(b bool) float64 {
 }
 
 // metricsText is the page: pools (queries, answers, limits, cache, upstream servers) and gateways, per node.
-func (s *StatusServer) metricsText() string {
+func (s *StatusServer) MetricsText() string {
 	m := &metricsOut{seen: map[string]bool{}}
-	m.add("dnsdir_info", "gauge", "The version this node runs.", promLabel("version", version()), 1)
-	m.add("dnsdir_case_randomized_queries_total", "counter", "Queries sent to upstream servers with the case of the name randomised (0x20).", "", float64(case0x20Sent.Load()))
-	m.add("dnsdir_case_mismatch_total", "counter", "Answers that came back with the name in another case than it was sent in (not accepted).", "", float64(case0x20Mismatch.Load()))
-	pools := s.sup.poolList()
+	m.add("dnsdir_info", "gauge", "The version this node runs.", promLabel("version", core.Version()), 1)
+	m.add("dnsdir_case_randomized_queries_total", "counter", "Queries sent to upstream servers with the case of the name randomised (0x20).", "", float64(core.Case0x20Sent.Load()))
+	m.add("dnsdir_case_mismatch_total", "counter", "Answers that came back with the name in another case than it was sent in (not accepted).", "", float64(core.Case0x20Mismatch.Load()))
+	pools := s.sup.PoolList()
 	sort.Slice(pools, func(i, j int) bool { return pools[i].Key < pools[j].Key })
 	for _, pi := range pools {
 		name := "shared"
 		if pi.Key != 0 {
-			name = s.sup.groupName(pi.Key)
+			name = s.sup.GroupName(pi.Key)
 			if name == "" {
-				name = "group " + itoa(pi.Key)
+				name = "group " + core.Itoa(pi.Key)
 			}
 		}
 		pl := promLabel("pool", name)
@@ -118,7 +76,7 @@ func (s *StatusServer) metricsText() string {
 		m.add("dnsdir_dns_client_limited_total", "counter", "Queries turned away by a client rate limit.", pl, float64(p.Limited.Load()))
 		m.add("dnsdir_dns_domain_limited_total", "counter", "Queries turned away by a domain rate limit.", pl, float64(p.DomainLimited.Load()))
 		m.add("dnsdir_dns_using_fallback", "gauge", "1 while only fallback servers are in use.", pl, b2f(p.UsingFallback()))
-		cs := p.cache.stats()
+		cs := p.Cache.Stats()
 		if cs.On {
 			m.add("dnsdir_cache_entries", "gauge", "Answers in the cache.", pl, float64(cs.Entries))
 			m.add("dnsdir_cache_hits_total", "counter", "Cache hits.", pl, float64(cs.Hits))
@@ -126,7 +84,7 @@ func (s *StatusServer) metricsText() string {
 			m.add("dnsdir_cache_prefetched_total", "counter", "Answers refreshed in the background before they expired.", pl, float64(cs.Prefetched))
 			m.add("dnsdir_cache_prefetch_failed_total", "counter", "Background refreshes that got no usable answer.", pl, float64(cs.PrefetchFailed))
 		}
-		if fs := p.fl.stats(); fs.On {
+		if fs := p.Fl.Stats(); fs.On {
 			m.add("dnsdir_fastlane_addresses", "gauge", "Addresses Fast Lane has measured or is measuring.", pl, float64(fs.Addresses))
 			m.add("dnsdir_fastlane_narrowed_total", "counter", "Answers cut down to the fastest address.", pl, float64(fs.Narrowed))
 			m.add("dnsdir_fastlane_probes_total", "counter", "Addresses measured by Fast Lane.", pl, float64(fs.Probes))
@@ -144,7 +102,7 @@ func (s *StatusServer) metricsText() string {
 		m.cert("dnsdir_certificate_not_after_timestamp_seconds", "dnsdir_certificate_expires_in_seconds", "web", s.mg.certs)
 		m.cert("dnsdir_certificate_not_after_timestamp_seconds", "dnsdir_certificate_expires_in_seconds", "dns", s.mg.dnscerts)
 	}
-	if h := hoststats.lastNow(); h.At != 0 {
+	if h := core.Hoststats.LastNow(); h.At != 0 {
 		m.add("dnsdir_host_cpu_percent", "gauge", "CPU in use, all cores.", "", h.CPU)
 		m.add("dnsdir_host_cpu_cores", "gauge", "CPU cores.", "", float64(h.Cores))
 		for i, n := range []string{"1", "5", "15"} {
@@ -173,36 +131,20 @@ func (s *StatusServer) metricsText() string {
 	}
 	if s.alerts != nil {
 		active, acked, opened := s.alerts.counts()
-		for _, sev := range alertSeverities {
+		for _, sev := range core.AlertSeverities {
 			l := promLabel("severity", sev)
 			m.add("dnsdir_alerts_active", "gauge", "Open alerts that nobody has acknowledged or silenced.", l, float64(active[sev]))
 			m.add("dnsdir_alerts_acknowledged", "gauge", "Open alerts that someone has acknowledged (not silenced).", l, float64(acked[sev]))
 		}
 		m.add("dnsdir_alerts_opened_total", "counter", "Alerts opened since the history began (an alert that comes back is counted again).", "", float64(opened))
 	}
-	for _, r := range s.snapshot() {
+	for _, r := range s.Snapshot() {
 		if !r.Local {
 			continue
 		}
-		l := promLabel("group", itoa(r.GroupID)) + "," + promLabel("af", r.AF)
+		l := promLabel("group", core.Itoa(r.GroupID)) + "," + promLabel("af", r.AF)
 		m.add("dnsdir_gateway_active", "gauge", "1 when this node is the active gateway of the group.", l, b2f(r.State == "active"))
 		m.add("dnsdir_gateway_dns_listening", "gauge", "1 when the DNS listener of the gateway is up.", l, b2f(r.DNSUp))
 	}
 	return m.b.String()
-}
-
-// The example Grafana dashboard and Prometheus alert rules (webui/), as downloads for a signed-in user (the links under the
-// Allowed sources list of Configure ▸ Monitoring ▸ Metrics).  They are behind the sign-in, not the metrics access list:
-// that list names the Prometheus server, not the browser.
-func (w *WebServer) handleMetricsFile(file, ctype, download string) func(http.ResponseWriter, *http.Request, *session) {
-	return func(rw http.ResponseWriter, r *http.Request, s *session) {
-		b, err := webFS.ReadFile("webui/" + file)
-		if err != nil {
-			http.NotFound(rw, r)
-			return
-		}
-		rw.Header().Set("Content-Type", ctype)
-		rw.Header().Set("Content-Disposition", `attachment; filename="`+download+`"`)
-		_, _ = rw.Write(b)
-	}
 }

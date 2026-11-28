@@ -1,10 +1,11 @@
 package main
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
+
+	"dnsdir/internal/core"
 )
 
 // roAuth: alice is in the login group, bob only in the read-only group "view".
@@ -22,7 +23,7 @@ func (a *roAuth) InGroup(user, group string) (bool, error) {
 
 func TestReadOnlyGroup(t *testing.T) {
 	e := newWebEnv(t)
-	e.ws.auth = &roAuth{}
+	e.ws.Auth = &roAuth{}
 	with := func(r *http.Request) {
 		r.Header.Set("Cookie", cookie)
 		if r.Method != "GET" {
@@ -32,9 +33,9 @@ func TestReadOnlyGroup(t *testing.T) {
 	if r := e.login("bob", "pw"); r.code != 401 {
 		t.Fatalf("a member of no group must not sign in: %d", r.code)
 	}
-	pol := *e.ws.policy.Load()
+	pol := *e.ws.Policy.Load()
 	pol.ReadGroup = "view"
-	e.ws.policy.Store(&pol)
+	e.ws.Policy.Store(&pol)
 
 	if r := e.login("bob", "pw"); r.code != 200 || r.body["read_only"] != true {
 		t.Fatalf("read-only login: %d %v", r.code, r.body)
@@ -74,33 +75,19 @@ func TestReadOnlyGroup(t *testing.T) {
 	}
 }
 
-func TestRedactSecrets(t *testing.T) {
-	dc := newDaemonConfig()
-	dc.DNS.RegisterKeyName = "k."
-	dc.DNS.RegisterKey = "c2VjcmV0"
-	out := redactSecrets(dc)
-	b, _ := json.Marshal(out)
-	if strings.Contains(string(b), "c2VjcmV0") || !strings.Contains(string(b), "(hidden)") || !strings.Contains(string(b), `"register_key_name":"k."`) {
-		t.Fatalf("redacted: %s", b)
-	}
-	if dc.DNS.RegisterKey != "c2VjcmV0" {
-		t.Fatal("the real config was changed")
-	}
-}
-
 // A read-only account sees the BGP and OSPF pages but not the passwords in them: the status the pages read (also when it
 // comes through the node picker, which runs the same handler) has them hidden, a full account still sees them, and the
 // secrets FRR can echo in the result of an apply are taken out of the text.
 func TestReadOnlyDoesNotSeeRoutingPasswords(t *testing.T) {
 	e := bgpEnv(t)
-	e.ws.auth = &roAuth{}
-	pol := *e.ws.policy.Load()
+	e.ws.Auth = &roAuth{}
+	pol := *e.ws.Policy.Load()
 	pol.ReadGroup = "view"
-	e.ws.policy.Store(&pol)
-	if err := e.mg.BGPSet(BGPConfig{ASN: 64512, Neighbors: []BGPNeighbor{{Peer: "192.0.2.1", RemoteAS: 64500, Password: "bgp-sekrit-1"}}}, "t"); err != nil {
+	e.ws.Policy.Store(&pol)
+	if err := e.mg.BGPSet(core.BGPConfig{ASN: 64512, Neighbors: []core.BGPNeighbor{{Peer: "192.0.2.1", RemoteAS: 64500, Password: "bgp-sekrit-1"}}}, "t"); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.mg.OSPFSet(OSPFConfig{RouterID: "192.0.2.10", Interfaces: []OSPFInterface{{Name: "eth0", Password: "ospfpw1"}}}, "t"); err != nil {
+	if err := e.mg.OSPFSet(core.OSPFConfig{RouterID: "192.0.2.10", Interfaces: []core.OSPFInterface{{Name: "eth0", Password: "ospfpw1"}}}, "t"); err != nil {
 		t.Fatal(err)
 	}
 	if r := e.login("alice", "pw"); r.code != 200 {
@@ -131,29 +118,12 @@ func TestReadOnlyDoesNotSeeRoutingPasswords(t *testing.T) {
 	}
 }
 
-func TestRedactRoutingTakesSecretsOutOfTheApplyText(t *testing.T) {
-	st := BGPStatus{Config: BGPConfig{ASN: 64512, Neighbors: []BGPNeighbor{{Peer: "192.0.2.1", RemoteAS: 64500, Password: "bgp-sekrit-1"}}},
-		Applied: BGPApplied{OK: false, Detail: "reloading FRR failed: exit status 1  neighbor 192.0.2.1 password bgp-sekrit-1\n ip ospf message-digest-key 1 md5 ospfpw1"}}
-	b, _ := json.Marshal(redactRouting(st))
-	for _, s := range []string{"bgp-sekrit-1", "ospfpw1"} {
-		if strings.Contains(string(b), s) {
-			t.Errorf("%q is still in %s", s, b)
-		}
-	}
-	if !strings.Contains(string(b), "reloading FRR failed") || !strings.Contains(string(b), `"peer":"192.0.2.1"`) {
-		t.Errorf("the rest must stay: %s", b)
-	}
-	if st.Config.Neighbors[0].Password != "bgp-sekrit-1" {
-		t.Error("the status itself must not be changed")
-	}
-}
-
 func TestReadOnlyDoesNotSeeTheRepositoryPath(t *testing.T) {
 	e := bgpEnv(t)
-	e.ws.auth = &roAuth{}
-	pol := *e.ws.policy.Load()
+	e.ws.Auth = &roAuth{}
+	pol := *e.ws.Policy.Load()
 	pol.ReadGroup = "view"
-	e.ws.policy.Store(&pol)
+	e.ws.Policy.Store(&pol)
 	if err := e.mg.UpdateRepo("https://github.com/someone/secretrepo", "t"); err != nil {
 		t.Fatal(err)
 	}

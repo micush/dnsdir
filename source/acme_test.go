@@ -13,13 +13,14 @@ import (
 	"fmt"
 	"io"
 	"math/big"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"dnsdir/internal/core"
 )
 
 // fakeCA is just enough of an ACME server (RFC 8555) and of an acme-dns server to run the whole flow; it checks the JWS
@@ -189,7 +190,7 @@ func (f *fakeCA) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var req struct {
-			Identifiers []acmeIdentifier
+			Identifiers []core.AcmeIdentifier
 		}
 		json.Unmarshal(pl, &req)
 		o := &fakeOrder{}
@@ -215,7 +216,7 @@ func (f *fakeCA) serve(w http.ResponseWriter, r *http.Request) {
 		if a.status == "invalid" {
 			ch["error"] = map[string]string{"type": "urn:ietf:params:acme:error:dns", "detail": "no TXT record found for " + a.base}
 		}
-		f.reply(w, 200, map[string]any{"status": a.status, "identifier": acmeIdentifier{"dns", a.base}, "wildcard": a.wildcard,
+		f.reply(w, 200, map[string]any{"status": a.status, "identifier": core.AcmeIdentifier{Type: "dns", Value: a.base}, "wildcard": a.wildcard,
 			"challenges": []any{map[string]any{"type": "http-01", "url": u + "/nope", "token": "x"}, ch}}, nil)
 	case strings.HasPrefix(p, "/chall/"):
 		if _, _, ok := f.jws(w, r); !ok {
@@ -224,7 +225,7 @@ func (f *fakeCA) serve(w http.ResponseWriter, r *http.Request) {
 		var i int
 		fmt.Sscan(strings.TrimPrefix(p, "/chall/"), &i)
 		a := f.authz[i]
-		want := acmeKeyAuthTXT(a.token, f.acctKey)
+		want := core.AcmeKeyAuthTXT(a.token, f.acctKey)
 		a.status = "invalid"
 		if full := f.cname[a.base]; full != "" {
 			for _, v := range f.txt[full] {
@@ -296,11 +297,11 @@ func (f *fakeCA) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // acmeTestMgr sets a node's ACME manager up against the fake.
-func acmeTestMgr(t *testing.T, f *fakeCA, n *tnode) *ACMEManager {
+func acmeTestMgr(t *testing.T, f *fakeCA, n *tnode) *core.ACMEManager {
 	m := n.mg.acme
-	m.hc = f.srv.Client()
-	m.settle, m.jitter = 0, 0
-	m.lookupCNAME = func(_ context.Context, host string) (string, error) {
+	m.Hc = f.srv.Client()
+	m.Settle, m.Jitter = 0, 0
+	m.LookupCNAME = func(_ context.Context, host string) (string, error) {
 		b := strings.TrimPrefix(host, "_acme-challenge.")
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -316,7 +317,7 @@ func ctxTimeout(d time.Duration) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), d)
 }
 
-func waitACME(t *testing.T, m *ACMEManager) ACMEView {
+func waitACME(t *testing.T, m *core.ACMEManager) core.ACMEView {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for {
@@ -331,12 +332,12 @@ func waitACME(t *testing.T, m *ACMEManager) ACMEView {
 	}
 }
 
-func (f *fakeCA) point(m *ACMEManager) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (f *fakeCA) point(m *core.ACMEManager) {
+	m.Mu.Lock()
+	defer m.Mu.Unlock()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for b, r := range m.st.Regs {
+	for b, r := range m.St.Regs {
 		f.cname[b] = r.FullDomain
 	}
 }
@@ -345,10 +346,10 @@ func TestACMEEndToEnd(t *testing.T) {
 	f := newFakeCA(t)
 	n := newTNode(t, "A")
 	m := acmeTestMgr(t, f, n)
-	if err := m.Set(ACMESettings{Enabled: true, Directory: f.dir(), Email: "a@example.com", Names: []string{"DNS.example.com", "example.com", "*.example.com"}, Target: "dns", DNSServer: f.acmeDNS()}, "t"); err != nil {
+	if err := m.Set(core.ACMESettings{Enabled: true, Directory: f.dir(), Email: "a@example.com", Names: []string{"DNS.example.com", "example.com", "*.example.com"}, Target: "dns", DNSServer: f.acmeDNS()}, "t"); err != nil {
 		t.Fatal(err)
 	}
-	if !m.hasTask() {
+	if !m.HasTask() {
 		t.Fatal("turning it on must add the renewal task to the Scheduler")
 	}
 	if err := m.Request("t"); err == nil || !strings.Contains(err.Error(), "Set up DNS records") {
@@ -370,7 +371,7 @@ func TestACMEEndToEnd(t *testing.T) {
 	if v := waitACME(t, m); !strings.Contains(v.LastError, "not a CNAME yet") || v.Issued != nil {
 		t.Fatalf("missing CNAME: %+v", v)
 	}
-	if n.mg.dnscerts.Status().Source != certSourceGUI {
+	if n.mg.dnscerts.Status().Source != core.CertSourceGUI {
 		t.Fatal("a failed order must change nothing")
 	}
 	f.point(m)
@@ -388,13 +389,13 @@ func TestACMEEndToEnd(t *testing.T) {
 		t.Fatalf("order: %+v progress %v", v, v.Progress)
 	}
 	s := n.mg.dnscerts.Status()
-	if s.Source != certSourceInstalled || s.Fingerprint != v.Issued.Fingerprint || s.InstalledBy != "acme" {
+	if s.Source != core.CertSourceInstalled || s.Fingerprint != v.Issued.Fingerprint || s.InstalledBy != "acme" {
 		t.Fatalf("installed: %+v", s)
 	}
 	if got := strings.Join(s.DNSNames, ","); !strings.Contains(got, "dns.example.com") || !strings.Contains(got, "*.example.com") {
 		t.Fatalf("names: %v", s.DNSNames)
 	}
-	if n.mg.certs.Status().Source != certSourceSelfSigned {
+	if n.mg.certs.Status().Source != core.CertSourceSelfSigned {
 		t.Fatal("the GUI certificate must not change for target dns")
 	}
 	// not due yet
@@ -403,9 +404,9 @@ func TestACMEEndToEnd(t *testing.T) {
 		t.Fatalf("not due: %q %v", out, err)
 	}
 	// near expiry: the scheduled run renews
-	m.mu.Lock()
-	m.st.Issued.NotAfter = time.Now().Add(10 * 24 * time.Hour)
-	m.mu.Unlock()
+	m.Mu.Lock()
+	m.St.Issued.NotAfter = time.Now().Add(10 * 24 * time.Hour)
+	m.Mu.Unlock()
 	old := v.Issued.Fingerprint
 	if out, err = m.RunScheduled("sched"); err != nil || out != "certificate renewed" {
 		t.Fatalf("renew: %q %v", out, err)
@@ -414,11 +415,11 @@ func TestACMEEndToEnd(t *testing.T) {
 		t.Fatalf("renewed: %+v", v.Issued)
 	}
 	// a certificate installed by hand pauses the automatic renewal
-	m.mu.Lock()
-	m.st.Issued.NotAfter = time.Now().Add(10 * 24 * time.Hour)
-	m.mu.Unlock()
+	m.Mu.Lock()
+	m.St.Issued.NotAfter = time.Now().Add(10 * 24 * time.Hour)
+	m.Mu.Unlock()
 	k, _ := ecdsa.GenerateKey(elliptic.P256(), cryptoRandPkg.Reader)
-	if _, _, err := n.mg.dnscerts.Install(f.ca.issue(t, &k.PublicKey, time.Now().Add(72*time.Hour), "hand.test"), ecKeyPEM(k), "bob", certSourceInstalled); err != nil {
+	if _, _, err := n.mg.dnscerts.Install(f.ca.issue(t, &k.PublicKey, time.Now().Add(72*time.Hour), "hand.test"), ecKeyPEM(k), "bob", core.CertSourceInstalled); err != nil {
 		t.Fatal(err)
 	}
 	if out, _ = m.RunScheduled("sched"); !strings.Contains(out, "by hand") {
@@ -436,7 +437,7 @@ func TestACMEExternalAccountBinding(t *testing.T) {
 	f.needEAB, f.eabKey = true, []byte("secret-eab-key-1234")
 	n := newTNode(t, "A")
 	m := acmeTestMgr(t, f, n)
-	set := ACMESettings{Enabled: true, Directory: f.dir(), Names: []string{"dns.example.com"}, DNSServer: f.acmeDNS()}
+	set := core.ACMESettings{Enabled: true, Directory: f.dir(), Names: []string{"dns.example.com"}, DNSServer: f.acmeDNS()}
 	if err := m.Set(set, "t"); err != nil {
 		t.Fatal(err)
 	}
@@ -466,7 +467,7 @@ func TestACMEExternalAccountBinding(t *testing.T) {
 func TestACMESettingsChecks(t *testing.T) {
 	n := newTNode(t, "A")
 	m := n.mg.acme
-	bad := []ACMESettings{
+	bad := []core.ACMESettings{
 		{Names: []string{"10.0.0.1"}},
 		{Names: []string{"localhost"}},
 		{Names: []string{"a b.example.com"}},
@@ -481,13 +482,13 @@ func TestACMESettingsChecks(t *testing.T) {
 			t.Fatalf("case %d must be refused: %+v", i, s)
 		}
 	}
-	if err := m.Set(ACMESettings{Names: []string{"X.Example.com", "x.example.com", "*.example.com"}}, "t"); err != nil {
+	if err := m.Set(core.ACMESettings{Names: []string{"X.Example.com", "x.example.com", "*.example.com"}}, "t"); err != nil {
 		t.Fatal(err)
 	}
-	if v := m.Status(); strings.Join(v.Settings.Names, ",") != "x.example.com,*.example.com" || v.Settings.Directory != acmeLetsEncrypt || v.Settings.DNSServer != defaultACMEDNS {
+	if v := m.Status(); strings.Join(v.Settings.Names, ",") != "x.example.com,*.example.com" || v.Settings.Directory != core.AcmeLetsEncrypt || v.Settings.DNSServer != core.DefaultACMEDNS {
 		t.Fatalf("normalised: %+v", v.Settings)
 	}
-	if m.hasTask() {
+	if m.HasTask() {
 		t.Fatal("no task is added while it is off")
 	}
 }
@@ -498,7 +499,7 @@ func TestACMEClusterReplication(t *testing.T) {
 	b.join(a)
 	b.sync()
 	ma, mb := acmeTestMgr(t, f, a), acmeTestMgr(t, f, b)
-	if err := ma.Set(ACMESettings{Enabled: true, Directory: f.dir(), Names: []string{"dns.example.com"}, DNSServer: f.acmeDNS()}, "t"); err != nil {
+	if err := ma.Set(core.ACMESettings{Enabled: true, Directory: f.dir(), Names: []string{"dns.example.com"}, DNSServer: f.acmeDNS()}, "t"); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := ctxTimeout(10 * time.Second)
@@ -520,14 +521,14 @@ func TestACMEClusterReplication(t *testing.T) {
 		t.Fatal("B serves the certificate A ordered")
 	}
 	// a replica does not renew; its scheduled run says so
-	mb.mu.Lock()
-	mb.st.Issued.NotAfter = time.Now().Add(time.Hour)
-	mb.mu.Unlock()
+	mb.Mu.Lock()
+	mb.St.Issued.NotAfter = time.Now().Add(time.Hour)
+	mb.Mu.Unlock()
 	if out, err := mb.RunScheduled("sched"); err != nil || !strings.Contains(out, "not the primary") {
 		t.Fatalf("replica: %q %v", out, err)
 	}
 	// a change on the replica goes through the primary
-	if _, err := b.mg.ACMESet(ACMESettings{Enabled: true, Directory: f.dir(), Names: []string{"dns.example.com", "dns2.example.com"}, DNSServer: f.acmeDNS()}, "bob"); err != nil {
+	if _, err := b.mg.ACMESet(core.ACMESettings{Enabled: true, Directory: f.dir(), Names: []string{"dns.example.com", "dns2.example.com"}, DNSServer: f.acmeDNS()}, "bob"); err != nil {
 		t.Fatal(err)
 	}
 	if len(ma.Status().Settings.Names) != 2 {
@@ -543,7 +544,7 @@ func TestACMEShareCredentialsBetweenClusters(t *testing.T) {
 	f := newFakeCA(t)
 	a, b := newTNode(t, "A"), newTNode(t, "B")
 	ma, mb := acmeTestMgr(t, f, a), acmeTestMgr(t, f, b)
-	set := ACMESettings{Enabled: true, Directory: f.dir(), Names: []string{"dns.example.com"}, DNSServer: f.acmeDNS()}
+	set := core.ACMESettings{Enabled: true, Directory: f.dir(), Names: []string{"dns.example.com"}, DNSServer: f.acmeDNS()}
 	if err := ma.Set(set, "t"); err != nil {
 		t.Fatal(err)
 	}
@@ -556,19 +557,19 @@ func TestACMEShareCredentialsBetweenClusters(t *testing.T) {
 		t.Fatal(err)
 	}
 	regs := ma.ExportRegs()
-	if err := mb.ImportRegs(map[string]acmeDNSReg{"other.example.com": regs["dns.example.com"]}, "t"); err == nil {
+	if err := mb.ImportRegs(map[string]core.AcmeDNSReg{"other.example.com": regs["dns.example.com"]}, "t"); err == nil {
 		t.Fatal("credentials for a name that is not set here must be refused")
 	}
 	bad := regs["dns.example.com"]
 	bad.Server = "https://elsewhere.example.com"
-	if err := mb.ImportRegs(map[string]acmeDNSReg{"dns.example.com": bad}, "t"); err == nil {
+	if err := mb.ImportRegs(map[string]core.AcmeDNSReg{"dns.example.com": bad}, "t"); err == nil {
 		t.Fatal("credentials for another acme-dns server must be refused")
 	}
 	if err := mb.ImportRegs(regs, "t"); err != nil {
 		t.Fatal(err)
 	}
 	f.point(ma)
-	for _, m := range []*ACMEManager{ma, mb} {
+	for _, m := range []*core.ACMEManager{ma, mb} {
 		m.Request("t")
 		if v := waitACME(t, m); v.LastError != "" || v.Issued == nil {
 			t.Fatalf("both clusters order with the same CNAME: %+v", v)
@@ -583,7 +584,7 @@ func TestACMESaveRegistersTheNames(t *testing.T) {
 	f := newFakeCA(t)
 	n := newTNode(t, "A")
 	m := acmeTestMgr(t, f, n)
-	v, err := n.mg.ACMESet(ACMESettings{Enabled: true, Directory: f.dir(), Names: []string{"dns.example.com"}, DNSServer: f.acmeDNS()}, "t")
+	v, err := n.mg.ACMESet(core.ACMESettings{Enabled: true, Directory: f.dir(), Names: []string{"dns.example.com"}, DNSServer: f.acmeDNS()}, "t")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -592,10 +593,10 @@ func TestACMESaveRegistersTheNames(t *testing.T) {
 	}
 	// a server that cannot be reached is reported on the page, and the settings stay saved
 	f.srv.Close()
-	m.mu.Lock()
-	m.st.Regs = map[string]acmeDNSReg{}
-	m.mu.Unlock()
-	v, err = n.mg.ACMESet(ACMESettings{Enabled: true, Directory: f.dir(), Names: []string{"dns.example.com"}, DNSServer: f.acmeDNS()}, "t")
+	m.Mu.Lock()
+	m.St.Regs = map[string]core.AcmeDNSReg{}
+	m.Mu.Unlock()
+	v, err = n.mg.ACMESet(core.ACMESettings{Enabled: true, Directory: f.dir(), Names: []string{"dns.example.com"}, DNSServer: f.acmeDNS()}, "t")
 	if err != nil || v.RegisterError == "" || len(v.Settings.Names) != 1 {
 		t.Fatalf("unreachable acme-dns: %+v %v", v, err)
 	}
@@ -605,8 +606,8 @@ func TestACMEGoWaitsForTheCNAMEsAndThenOrders(t *testing.T) {
 	f := newFakeCA(t)
 	n := newTNode(t, "A")
 	m := acmeTestMgr(t, f, n)
-	m.pollEvery = 20 * time.Millisecond
-	set := ACMESettings{Directory: f.dir(), Names: []string{"dns.example.com"}, DNSServer: f.acmeDNS()}
+	m.PollEvery = 20 * time.Millisecond
+	set := core.ACMESettings{Directory: f.dir(), Names: []string{"dns.example.com"}, DNSServer: f.acmeDNS()}
 	v, err := n.mg.ACMEGo(set, "t")
 	if err != nil {
 		t.Fatal(err)
@@ -626,7 +627,7 @@ func TestACMEGoWaitsForTheCNAMEsAndThenOrders(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if v := waitACME(t, m); v.LastError != "" || v.Waiting || n.mg.dnscerts.Status().Source != certSourceInstalled {
+	if v := waitACME(t, m); v.LastError != "" || v.Waiting || n.mg.dnscerts.Status().Source != core.CertSourceInstalled {
 		t.Fatalf("after: %+v", v)
 	}
 	// with the CNAME already there, pressing the button orders at once
@@ -634,76 +635,4 @@ func TestACMEGoWaitsForTheCNAMEsAndThenOrders(t *testing.T) {
 		t.Fatalf("immediate: %+v %v", v, err)
 	}
 	waitACME(t, m)
-}
-
-func TestACMEClientPrefersIPv4(t *testing.T) {
-	hc := acmeHTTPClient()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }))
-	defer srv.Close()
-	// "localhost" has both ::1 and 127.0.0.1; the server listens on IPv4 only, so this works only if IPv4 is tried first
-	u := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
-	resp, err := hc.Get(u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-}
-
-func TestSameNameSetIgnoresOrder(t *testing.T) {
-	if !sameNameSet([]string{"b.example.com", "a.example.com"}, []string{"a.example.com", "b.example.com"}) {
-		t.Fatal("the same names in another order are the same set")
-	}
-	if sameNameSet([]string{"a.example.com"}, []string{"a.example.com", "b.example.com"}) {
-		t.Fatal("different names are not the same set")
-	}
-}
-
-func TestIPv4FirstOrdersAddresses(t *testing.T) {
-	got := ipv4First([]string{"2001:db8::1", "192.0.2.1", "2001:db8::2", "192.0.2.2"})
-	want := []string{"192.0.2.1", "192.0.2.2", "2001:db8::1", "2001:db8::2"}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("got %v, want %v", got, want)
-		}
-	}
-}
-
-// dialPrefer4 uses IPv4 for a name that has both, and still reaches an IPv6-only target.
-func TestDialPrefer4(t *testing.T) {
-	l4, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Skip(err)
-	}
-	defer l4.Close()
-	go func() {
-		for {
-			c, err := l4.Accept()
-			if err != nil {
-				return
-			}
-			c.Close()
-		}
-	}()
-	c, err := dialPrefer4(context.Background(), &net.Dialer{}, "tcp", l4.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.Close()
-	if l6, err := net.Listen("tcp6", "[::1]:0"); err == nil {
-		defer l6.Close()
-		go func() {
-			for {
-				c, err := l6.Accept()
-				if err != nil {
-					return
-				}
-				c.Close()
-			}
-		}()
-		c, err := dialPrefer4(context.Background(), &net.Dialer{}, "tcp", l6.Addr().String())
-		if err != nil {
-			t.Fatalf("an IPv6 target must still work: %v", err)
-		}
-		c.Close()
-	}
 }

@@ -26,6 +26,11 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"dnsdir/internal/cluster"
+	"dnsdir/internal/core"
+	"dnsdir/internal/mcp"
+	"dnsdir/internal/web"
 )
 
 const usageText = `dnsdir — DNS Distributed Gateway (Distributed Gateway Load Balancing Protocol + DNS proxy)
@@ -228,6 +233,8 @@ DNS proxy ("dns" block at the top level of the config):
   listen_port        port served on the VIP, UDP+TCP (default 53)
   doh_port           serve DNS over HTTPS to clients at /dns-query on this TCP port, e.g. 443 (default 0 = off);
                      same certificate as DoT
+  mcp_port           the port of /mcp on the gateway addresses (default 443); when it is doh_port, the DoH
+                     listener answers /mcp too
   dot_port           serve DNS over TLS to clients on this TCP port, e.g. 853 (default 0 = off); the certificate is
                      tls_cert_file/tls_key_file, else one installed with --dns-tls-install, else the GUI's
   tls_cert_file      PEM certificate (and tls_key_file, its key) for DoT and DoH, read again when the files change;
@@ -284,6 +291,7 @@ Web GUI ("web" block): everything above is also available in a browser.
   Served over HTTPS (default port 53853). Log in with a system account that
   is a member of the dnsdir group; passwords are checked through PAM (service
   "dnsdir", see contrib/pam.d/). The page follows the system light/dark theme.
+  It is not served on a gateway address (VIP or anycast): use a node's own.
   The GUI is always on.      listen   default ":53853"
   group                default "dnsdir"      pam_service  default "dnsdir"
   session_idle_minutes default 30
@@ -341,8 +349,8 @@ var (
 )
 
 func main() {
-	cpuQuota, cpuProcs = limitProcsToCgroup() // logged by the daemon only, not by every CLI command
-	memLimit = limitMemoryToCgroup()
+	cpuQuota, cpuProcs = core.LimitProcsToCgroup() // logged by the daemon only, not by every CLI command
+	memLimit = core.LimitMemoryToCgroup()
 	if len(os.Args) > 1 && os.Args[1] == "?" {
 		fmt.Println(usageText)
 		return
@@ -357,8 +365,8 @@ func main() {
 		showDNS      = fs.Bool("show-dns", false, "")
 		showVersion  = fs.Bool("version", false, "")
 		assertAGC    = fs.Bool("assert-agc", false, "")
-		conf         = fs.String("config", confPath, "")
-		sock         = fs.String("status-socket", statusSocket, "")
+		conf         = fs.String("config", core.ConfPath, "")
+		sock         = fs.String("status-socket", core.StatusSocket, "")
 		level        = fs.String("log-level", "", "")
 		stateDir     = fs.String("state-dir", defaultStateDir, "")
 		restoreFile  = fs.String("restore", "", "")
@@ -371,7 +379,7 @@ func main() {
 	// install.sh runs this once, as root, before it creates the group and the PAM service, so an
 	// install that was called ddgw keeps its group members and settings (not a user-facing flag)
 	if len(os.Args) == 2 && os.Args[1] == "--migrate-old-install" {
-		did, err := migrateOldInstall(filepath.Dir(confPath))
+		did, err := core.MigrateOldInstall(filepath.Dir(core.ConfPath))
 		for _, d := range did {
 			fmt.Println("    moved: " + d)
 		}
@@ -398,35 +406,35 @@ func main() {
 		if strings.HasPrefix(filepath.Base(os.Args[0]), "ddgw-v") {
 			name = "ddgw"
 		}
-		fmt.Println(name + " v" + version())
+		fmt.Println(name + " v" + core.Version())
 		return
 	}
 
 	// pre-v15 installs kept the config in /etc/liras: bring it over once, and never
 	// use that location again, even if an old service unit still names it
-	if *conf == legacyConfPath {
-		fmt.Fprintf(os.Stderr, "dnsdir: %s is no longer used; using %s (update the service unit's --config, or re-run install.sh)\n", legacyConfPath, confPath)
+	if *conf == core.LegacyConfPath {
+		fmt.Fprintf(os.Stderr, "dnsdir: %s is no longer used; using %s (update the service unit's --config, or re-run install.sh)\n", core.LegacyConfPath, core.ConfPath)
 	}
-	*conf = canonicalConf(*conf)
-	if *conf == confPath && os.Geteuid() == 0 {
+	*conf = core.CanonicalConf(*conf)
+	if *conf == core.ConfPath && os.Geteuid() == 0 {
 		// releases before v367 were called ddgw: take their state over under the new names
-		if did, err := migrateOldInstall(filepath.Dir(confPath)); err != nil {
+		if did, err := core.MigrateOldInstall(filepath.Dir(core.ConfPath)); err != nil {
 			fmt.Fprintf(os.Stderr, "dnsdir: moving the old ddgw install: %v\n", err)
 		} else if len(did) > 0 {
 			fmt.Fprintf(os.Stderr, "dnsdir: this install was called ddgw before: %s\n", strings.Join(did, "; "))
 		}
-		if moved, err := migrateLegacyConfig(confPath, legacyConfPath); err != nil {
-			fmt.Fprintf(os.Stderr, "dnsdir: could not move %s to %s: %v\n", legacyConfPath, confPath, err)
+		if moved, err := core.MigrateLegacyConfig(core.ConfPath, core.LegacyConfPath); err != nil {
+			fmt.Fprintf(os.Stderr, "dnsdir: could not move %s to %s: %v\n", core.LegacyConfPath, core.ConfPath, err)
 		} else if moved {
 			fmt.Fprintf(os.Stderr, "dnsdir: moved your configuration from %s to %s and removed the old files\n",
-				legacyConfPath, confPath)
+				core.LegacyConfPath, core.ConfPath)
 		}
 	}
 
 	switch {
 	case *configure:
 		if err := interactiveConfigure(*conf); err != nil {
-			fatal(err)
+			core.Fatal(err)
 		}
 		return
 	case *showNeigh:
@@ -439,19 +447,19 @@ func main() {
 		showDNSTable(*sock)
 		return
 	case *restoreFile != "":
-		if err := runRestore(*restoreFile, *restorePwF, *stateDir, *conf, *sock); err != nil {
-			fatal(err)
+		if err := core.RunRestore(*restoreFile, *restorePwF, *stateDir, *conf, *sock); err != nil {
+			core.Fatal(err)
 		}
 		return
 	case *backupNow:
-		op(*sock, "backup.run", nil)
+		core.Op(*sock, "backup.run", nil)
 		fmt.Println("A backup has started on this node. See how it went with: dnsdir --backup-status")
 		return
 	case *backupClus:
-		runBackupCluster(*sock)
+		cluster.RunBackupCluster(*sock)
 		return
 	case *backupStat:
-		showBackupStatus(*sock)
+		core.ShowBackupStatus(*sock)
 		return
 	case cli.run(*sock):
 		return
@@ -467,13 +475,13 @@ func main() {
 		return
 	}
 
-	applyPendingRestore(*stateDir, *conf) // a restore that the GUI prepared and confirmed
+	core.ApplyPendingRestore(*stateDir, *conf) // a restore that the GUI prepared and confirmed
 	_, statErr := os.Stat(*conf)
 	configExists := statErr == nil
 	created := false
-	dc, err := loadConfig(*conf)
+	dc, err := core.LoadConfig(*conf)
 	if err != nil {
-		fatalf("Configuration error: %v", err)
+		core.Fatalf("Configuration error: %v", err)
 	}
 	if *level != "" {
 		dc.LogLevel = *level
@@ -486,30 +494,30 @@ func main() {
 
 	if configExists {
 		if err := dc.Validate(); err != nil {
-			fatalf("Configuration error: %v", err)
+			core.Fatalf("Configuration error: %v", err)
 		}
 	} else {
 		// Absent config: write one with the defaults and no gateways, then start.
-		dc.Groups = []GroupConfig{}
-		if err := dc.save(*conf); err != nil {
-			fatalf("cannot create %s: %v", *conf, err)
+		dc.Groups = []core.GroupConfig{}
+		if err := dc.Save(*conf); err != nil {
+			core.Fatalf("cannot create %s: %v", *conf, err)
 		}
 		created = true
 	}
 
-	setupLogging(dc.LogLevel)
-	startLogFile(*stateDir)
+	core.SetupLogging(dc.LogLevel)
+	core.StartLogFile(*stateDir)
 	if !created {
-		infof("dnsdir starting — %d group(s)", len(dc.Groups))
+		core.Infof("dnsdir starting — %d group(s)", len(dc.Groups))
 	} else {
-		infof("dnsdir starting — config file %s not found, created it with the defaults", *conf)
+		core.Infof("dnsdir starting — config file %s not found, created it with the defaults", *conf)
 	}
 	if err := run(dc, *conf, *sock, *stateDir); err != nil {
-		fatal(err)
+		core.Fatal(err)
 	}
 }
 
-func run(dc *DaemonConfig, confFile, sockPath, stateDir string) error {
+func run(dc *core.DaemonConfig, confFile, sockPath, stateDir string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -523,7 +531,7 @@ func run(dc *DaemonConfig, confFile, sockPath, stateDir string) error {
 			case <-ctx.Done():
 				return
 			case <-usr1:
-				warnf("SIGUSR1: every goroutine's stack is written to standard error (journalctl -u dnsdir)")
+				core.Warnf("SIGUSR1: every goroutine's stack is written to standard error (journalctl -u dnsdir)")
 				fmt.Fprintf(os.Stderr, "--- goroutine dump (SIGUSR1) %s ---\n%s--- end of goroutine dump ---\n", time.Now().Format(time.RFC3339), goroutineDump())
 			}
 		}
@@ -537,31 +545,31 @@ func run(dc *DaemonConfig, confFile, sockPath, stateDir string) error {
 	if err != nil {
 		return err
 	}
-	mg.upd.exePath = func() (string, error) { return exe, nil }
+	mg.upd.ExePath = func() (string, error) { return exe, nil }
 	if mg.upd.GuardOnStart() { // the previous update never stayed up: back to the old binary
-		warnf("restarting into the restored previous version")
+		core.Warnf("restarting into the restored previous version")
 		return syscall.Exec(exe, os.Args, os.Environ())
 	}
 	if n := mg.upd.RolledBackNotice(); n != "" {
-		warnf("update: %s", n)
+		core.Warnf("update: %s", n)
 	}
 	var reexec atomic.Bool
 	mg.restartFn = func() { reexec.Store(true); stop() }
 
 	// the saved statistics come back before any query is counted; the last save happens once the DNS frontends have stopped
-	savedStats := startPersistence(stateDir, ctx.Done())
+	savedStats := core.StartPersistence(stateDir, ctx.Done())
 
-	dotCertificate = mg.dnscerts.GetCertificate
-	sup := NewSupervisor(ctx, dc)
+	core.DotCertificate = mg.dnscerts.GetCertificate
+	sup := core.NewSupervisor(ctx, dc)
 	sup.StartAll()
-	memguard.caches = sup.allCaches
-	qstats.ptrVia = sup.ptrViaPools
-	qstats.SetNames(dc.DNS.ClientNames)
-	go applySNMP(dc.snmpSettings())
-	go snmpRefresh(ctx, sup)
-	go applyLLDP(dc.DNS.LLDP)
-	go lldpWatch(ctx, sup)
-	go memguard.Run(ctx.Done())
+	core.Memguard.Caches = sup.AllCaches
+	core.Qstats.PtrVia = sup.PtrViaPools
+	core.Qstats.SetNames(dc.DNS.ClientNames)
+	go core.ApplySNMP(dc.SnmpSettings())
+	go core.SnmpRefresh(ctx, sup)
+	go core.ApplyLLDP(dc.DNS.LLDP)
+	go core.LldpWatch(ctx, sup)
+	go core.Memguard.Run(ctx.Done())
 	go mg.sched.Run(ctx)
 
 	st := NewStatusServer(sockPath, sup)
@@ -569,7 +577,7 @@ func run(dc *DaemonConfig, confFile, sockPath, stateDir string) error {
 	mg.gwIPsFn = func() []string {
 		var out []string
 		seen := map[string]bool{}
-		for _, r := range st.snapshot() {
+		for _, r := range st.Snapshot() {
 			if r.Local && r.PeerIP != "" && !seen[r.PeerIP] {
 				seen[r.PeerIP] = true
 				out = append(out, r.PeerIP)
@@ -578,18 +586,18 @@ func run(dc *DaemonConfig, confFile, sockPath, stateDir string) error {
 		sort.Strings(out)
 		return out
 	}
-	mg.gwFn = func() []GwState {
-		cfg, snap := sup.config(), st.snapshot()
-		gs := gatewayStates(cfg, snap)
+	mg.gwFn = func() []core.GwState {
+		cfg, snap := sup.Config(), st.Snapshot()
+		gs := cluster.GatewayStates(cfg, snap)
 		// each gateway's health as this node's own drawing colours it, so the other nodes can show it too
-		groups := buildCanvas(cfg, snap, sup.poolList())
-		markWarming(groups, sup.warmingGroups())
-		markOffnet(groups, sup.offnetGroups())
-		off := sup.offnetGroups()
+		groups := buildCanvas(cfg, snap, sup.PoolList())
+		markWarming(groups, sup.WarmingGroups())
+		markOffnet(groups, sup.OffnetGroups())
+		off := sup.OffnetGroups()
 		for i := range gs {
 			_, gs[i].Offnet = off[gs[i].GroupID]
 			for _, g := range cfg.Groups { // removed from the gateway: it can never serve it either
-				if g.GroupID == gs[i].GroupID && containsStr(g.ExcludedNodes, localNodeID()) {
+				if g.GroupID == gs[i].GroupID && core.ContainsStr(g.ExcludedNodes, core.LocalNodeID()) {
 					gs[i].Offnet = true
 				}
 			}
@@ -601,86 +609,90 @@ func run(dc *DaemonConfig, confFile, sockPath, stateDir string) error {
 		}
 		return gs
 	}
-	mg.pausedFn = func() bool { return sup.config().nodePausedNow() }
+	mg.pausedFn = func() bool { return sup.Config().NodePausedNow() }
 	mg.anycastFn = sup.AllAnycastStates
-	mg.poolOf = sup.poolFor
-	mg.flushFn = sup.flushCache
-	mg.clearFn = sup.clearCache
+	mg.poolOf = sup.PoolFor
+	mg.flushFn = sup.FlushCache
+	mg.clearFn = sup.ClearCache
 	mg.regNameFn = func(ctx context.Context, name, old string, addr netip.Addr) ([]string, error) {
-		return sup.registerClientName(ctx, sup.config().DNS, name, old, addr)
+		return sup.RegisterClientName(ctx, sup.Config().DNS, name, old, addr)
 	}
 	mg.tshootFn = func() map[string]any {
-		return map[string]any{"canvas": st.canvasGroups(), "dns-pools": st.dnsStatus(), "gateway-snapshot": st.snapshot()}
+		return map[string]any{"canvas": st.CanvasGroups(), "dns-pools": st.DNSStatus(), "gateway-snapshot": st.Snapshot()}
 	}
 	host, _ := os.Hostname()
-	ae := NewAlertEngine(stateDir, host, func() *AlertsConfig { return sup.config().DNS.Alerts })
+	ae := NewAlertEngine(stateDir, host, func() *core.AlertsConfig { return sup.Config().DNS.Alerts })
 	ae.st, ae.mg, ae.sample = st, mg, ae.sampleNode
 	mg.alerts, st.alerts = ae, ae
 	go ae.Run(ctx)
-	be := NewBackupEngine(stateDir, confFile, host, func() *BackupConfig { return sup.config().DNS.Backup })
-	be.scheduled = func() bool { return backupScheduled(sup.config().DNS.Schedule, localNodeID()) }
+	be := core.NewBackupEngine(stateDir, confFile, host, func() *core.BackupConfig { return sup.Config().DNS.Backup })
+	be.Scheduled = func() bool { return backupScheduled(sup.Config().DNS.Schedule, core.LocalNodeID()) }
 	mg.backup = be
 	go be.Run(ctx)
 	if err := st.Start(); err != nil {
-		warnf("status socket unavailable (%s): %v — --show-* commands will not work", sockPath, err)
+		core.Warnf("status socket unavailable (%s): %v — --show-* commands will not work", sockPath, err)
 	}
 
-	var web *WebServer
+	var ws *web.WebServer
 	reload := func() error {
-		nu, err := loadConfig(confFile)
+		nu, err := core.LoadConfig(confFile)
 		if err == nil {
 			err = nu.Validate()
 		}
 		if err != nil {
-			warnf("Config reload skipped — %v", err)
+			core.Warnf("Config reload skipped — %v", err)
 			return err
 		}
-		infof("Config file changed — reloading")
+		core.Infof("Config file changed — reloading")
 		sup.Reload(nu)
-		qstats.SetNames(nu.DNS.ClientNames)
-		go applySNMP(nu.snmpSettings())
-		go applyLLDP(nu.DNS.LLDP)
+		core.Qstats.SetNames(nu.DNS.ClientNames)
+		go core.ApplySNMP(nu.SnmpSettings())
+		go core.ApplyLLDP(nu.DNS.LLDP)
 		mg.OnConfigLoaded(nu)
-		if web != nil {
-			go func() { ensureReadGroup(nu.Web); web.Apply(nu.Web) }() // async: a listener restart must not wait on the request that triggered it
+		if ws != nil {
+			go func() { web.EnsureReadGroup(nu.Web); ws.Apply(nu.Web) }() // async: a listener restart must not wait on the request that triggered it
 		}
 		return nil
 	}
 	mg.reloadFn = reload
-	sc := &selfCheck{
-		enabled: func() bool { return sup.config().SelfCheck },
-		targets: func() []netip.AddrPort { return selfCheckTargets(sup) },
-		probe:   func(ap netip.AddrPort) (bool, bool) { return probeDNS(ap, selfTimeout) },
-		guard: func() string {
+	sc := &core.SelfCheck{
+		Enabled: func() bool { return sup.Config().SelfCheck },
+		Targets: func() []netip.AddrPort { return core.SelfCheckTargets(sup) },
+		Probe:   func(ap netip.AddrPort) (bool, bool) { return core.ProbeDNS(ap, core.SelfTimeout) },
+		Guard: func() string {
 			if mg.othersInService() == 0 {
 				return "it is the only node in service, so pausing it would stop every gateway"
 			}
 			return mg.lastServerOf()
 		},
-		apply: func(pause bool, why string) {
-			if nu, err := loadConfig(confFile); err == nil {
+		Apply: func(pause bool, why string) {
+			if nu, err := core.LoadConfig(confFile); err == nil {
 				sup.Reload(nu)
 			} else {
-				warnf("self-check: cannot read the configuration: %v", err)
+				core.Warnf("self-check: cannot read the configuration: %v", err)
 			}
 			if pause {
 				mg.handOver("self-check", "pausing this node: "+why) // the primary role does not stay on a node that is out of service
 			}
 		},
-		now: time.Now,
+		Now: time.Now,
 	}
-	go sc.run(ctx)
-	web = NewWebServer(mg, st, sysAuth{})
-	mg.webH = web.Handler()
-	ensureReadGroup(dc.Web)
-	web.Apply(dc.Web)
-	defer web.Stop()
+	go sc.Run(ctx)
+	ws = web.NewWebServer(mg, st, web.SysAuth{})
+	mcp.NewMCPEndpoint(ws) // /mcp
+	mg.webH = ws.Handler()
+	web.EnsureReadGroup(dc.Web)
+	ws.Apply(dc.Web)
+	defer ws.Stop()
+	mcpGw := mcp.NewMCPGateways(ws) // /mcp on every gateway address (dns.mcp_port)
+	mcpGw.Start()
+	defer mcpGw.Stop()
 	mg.OnConfigLoaded(dc) // first history entry, cluster listener
 	defer mg.cl.Stop()
 	go mg.cl.Run(ctx)
 	go mg.warmCaches(ctx, func() []int {
 		var gids []int
-		for _, g := range sup.config().Groups {
+		for _, g := range sup.Config().Groups {
 			if !g.Paused {
 				gids = append(gids, g.GroupID)
 			}
@@ -690,38 +702,38 @@ func run(dc *DaemonConfig, confFile, sockPath, stateDir string) error {
 	go func() {
 		select {
 		case <-ctx.Done():
-		case <-time.After(bootConfirmAfter):
-			mg.upd.GuardConfirm(mg.cl.selfAddrForEvents())
+		case <-time.After(core.BootConfirmAfter):
+			mg.upd.GuardConfirm(mg.cl.SelfAddrForEvents())
 		}
 	}()
 	go certExpiryWatch(ctx, mg)
-	w := NewConfigWatcher(confFile, func() { reload() })
+	w := core.NewConfigWatcher(confFile, func() { reload() })
 	if err := w.Start(ctx); err != nil {
-		warnf("config watch unavailable: %v — edits need a restart", err)
+		core.Warnf("config watch unavailable: %v — edits need a restart", err)
 	}
 
-	infof("dnsdir running — %d group(s), watching %s", len(dc.Groups), confFile)
+	core.Infof("dnsdir running — %d group(s), watching %s", len(dc.Groups), confFile)
 	if cpuProcs > 0 {
-		infof("CPU limit of %.2f in this cgroup: using %d scheduler threads instead of %d", cpuQuota, cpuProcs, runtime.NumCPU())
+		core.Infof("CPU limit of %.2f in this cgroup: using %d scheduler threads instead of %d", cpuQuota, cpuProcs, runtime.NumCPU())
 	}
 	if memLimit > 0 {
-		infof("memory: garbage collector soft limit %d MiB", memLimit>>20)
+		core.Infof("memory: garbage collector soft limit %d MiB", memLimit>>20)
 	}
 	<-ctx.Done()
-	infof("Shutdown signal received")
+	core.Infof("Shutdown signal received")
 	st.Stop()
 	done := make(chan struct{})
 	go func() { sup.StopAll(); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
-		warnf("shutdown timed out")
+		core.Warnf("shutdown timed out")
 	}
 	savedStats()
 	if reexec.Load() {
-		web.Stop()
+		ws.Stop()
 		mg.cl.Stop()
-		infof("re-executing %s", exe)
+		core.Infof("re-executing %s", exe)
 		return syscall.Exec(exe, os.Args, os.Environ())
 	}
 	return nil
@@ -732,10 +744,10 @@ func run(dc *DaemonConfig, confFile, sockPath, stateDir string) error {
 func certExpiryWatch(ctx context.Context, mg *Mgmt) {
 	for {
 		if w := mg.certs.ExpiryWarning(); w != "" {
-			warnf("web: %s — replace it under Configure ▸ Web GUI or with dnsdir --tls-install", w)
+			core.Warnf("web: %s — replace it under Configure ▸ Web GUI or with dnsdir --tls-install", w)
 		}
 		if w := mg.dnscerts.ExpiryWarning(); w != "" {
-			warnf("dns: %s — replace it under Configure ▸ DNS ▸ Listeners or with dnsdir --dns-tls-install", w)
+			core.Warnf("dns: %s — replace it under Configure ▸ DNS ▸ Listeners or with dnsdir --dns-tls-install", w)
 		}
 		select {
 		case <-ctx.Done():
@@ -745,15 +757,12 @@ func certExpiryWatch(ctx context.Context, mg *Mgmt) {
 	}
 }
 
-func fatal(err error)           { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
-func fatalf(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...); os.Exit(1) }
-
 // ── CLI views ────────────────────────────────────────────────────────────────
 
 func mustStatus(sock, cmd string) map[string]any {
 	res, err := statusRequest(sock, map[string]any{"cmd": cmd})
 	if err != nil {
-		fatal(err)
+		core.Fatal(err)
 	}
 	return res
 }
@@ -764,9 +773,9 @@ func decodeData(res map[string]any, v any) {
 }
 
 func showNeighbors(sock string) {
-	var rows []SnapshotRow
+	var rows []core.SnapshotRow
 	decodeData(mustStatus(sock, "snapshot"), &rows)
-	peers := peersOnly(rows)
+	peers := core.PeersOnly(rows)
 	if len(peers) == 0 {
 		fmt.Println("No neighbors.")
 		return
@@ -779,30 +788,30 @@ func showNeighbors(sock string) {
 		if p.Preempt {
 			state += " preempt"
 		}
-		fmt.Printf(f, itoa(p.GroupID), p.AF, p.PeerIP, itoa(p.Priority), itoa(p.AfnID),
-			itoa(p.Weight), helloText(p.HelloAvgMS, p.HelloMaxMS), state)
+		fmt.Printf(f, core.Itoa(p.GroupID), p.AF, p.PeerIP, core.Itoa(p.Priority), core.Itoa(p.AfnID),
+			core.Itoa(p.Weight), helloText(p.HelloAvgMS, p.HelloMaxMS), state)
 	}
 }
 
 func showGatewayTable(sock string) {
-	var rows []SnapshotRow
+	var rows []core.SnapshotRow
 	res := mustStatus(sock, "snapshot")
 	decodeData(res, &rows)
-	groups := buildGateways(rows)
+	groups := core.BuildGateways(rows)
 	ipNames := map[string]string{}
 	if nm, ok := res["names"].(map[string]any); ok {
 		for ip, n := range nm {
 			ipNames[ip], _ = n.(string)
 		}
 	}
-	nameMembers(groups, ipNames)
+	core.NameMembers(groups, ipNames)
 	if len(groups) == 0 {
 		fmt.Println("No gateway groups.")
 		return
 	}
 	names := map[int]string{}
-	if res, err := statusRequestTimeout(sock, map[string]any{"cmd": "canvas"}, 10*time.Second); err == nil {
-		var cg []CanvasGateway
+	if res, err := core.StatusRequestTimeout(sock, map[string]any{"cmd": "canvas"}, 10*time.Second); err == nil {
+		var cg []core.CanvasGateway
 		decodeData(res, &cg)
 		for _, c := range cg {
 			names[c.GroupID] = c.Name
@@ -821,8 +830,8 @@ func showGatewayTable(sock string) {
 			if m.Local {
 				hello, flag = "(local)", " *"
 			}
-			fmt.Printf("%-18s %-40s %-5d %-5d %-7d %-8s %-10s %-13s %s\n", orDefault(m.Name, "-")+flag, m.IP, m.Priority,
-				m.Slot, m.Weight, m.Role, strings.ToUpper(m.State), hello, orDefault(m.VMAC, "-"))
+			fmt.Printf("%-18s %-40s %-5d %-5d %-7d %-8s %-10s %-13s %s\n", core.OrDefault(m.Name, "-")+flag, m.IP, m.Priority,
+				m.Slot, m.Weight, m.Role, strings.ToUpper(m.State), hello, core.OrDefault(m.VMAC, "-"))
 		}
 		fmt.Println()
 	}
@@ -837,27 +846,27 @@ func showDNSTable(sock string) {
 	}
 	var d struct {
 		Pools []struct {
-			Key      int          `json:"key"`
-			Name     string       `json:"name"`
-			Groups   []int        `json:"groups"`
-			Servers  []ServerStat `json:"servers"`
-			UsingFB  bool         `json:"using_fallback"`
-			DownPct  int          `json:"down_percent"`
-			Probes   int          `json:"probes"`
-			ECS      bool         `json:"ecs"`
-			ECSSent  uint64       `json:"ecs_sent"`
-			Cache    cacheStats   `json:"cache"`
-			FastLane flStats      `json:"fastlane"`
-			Spread   bool         `json:"spread"`
-			DoT      int          `json:"dot_port"`
-			DoH      int          `json:"doh_port"`
-			Band     int          `json:"spread_band"`
-			Allowed  int          `json:"allowed_clients"`
-			Rate     int          `json:"client_rate"`
-			Burst    int          `json:"client_burst"`
-			Action   string       `json:"client_action"`
-			Denied   uint64       `json:"denied"`
-			Limited  uint64       `json:"limited"`
+			Key      int               `json:"key"`
+			Name     string            `json:"name"`
+			Groups   []int             `json:"groups"`
+			Servers  []core.ServerStat `json:"servers"`
+			UsingFB  bool              `json:"using_fallback"`
+			DownPct  int               `json:"down_percent"`
+			Probes   int               `json:"probes"`
+			ECS      bool              `json:"ecs"`
+			ECSSent  uint64            `json:"ecs_sent"`
+			Cache    core.CacheStats   `json:"cache"`
+			FastLane core.FlStats      `json:"fastlane"`
+			Spread   bool              `json:"spread"`
+			DoT      int               `json:"dot_port"`
+			DoH      int               `json:"doh_port"`
+			Band     int               `json:"spread_band"`
+			Allowed  int               `json:"allowed_clients"`
+			Rate     int               `json:"client_rate"`
+			Burst    int               `json:"client_burst"`
+			Action   string            `json:"client_action"`
+			Denied   uint64            `json:"denied"`
+			Limited  uint64            `json:"limited"`
 		} `json:"pools"`
 		Listeners []string `json:"listeners"`
 		Queries   uint64   `json:"queries"`
@@ -875,14 +884,14 @@ func showDNSTable(sock string) {
 	for _, p := range d.Pools {
 		who := "shared pool"
 		if p.Key != 0 {
-			who = "gateway " + itoa(p.Key)
+			who = "gateway " + core.Itoa(p.Key)
 			if p.Name != "" {
 				who += " (" + p.Name + ")"
 			}
 		}
 		var gl []string
 		for _, g := range p.Groups {
-			gl = append(gl, itoa(g))
+			gl = append(gl, core.Itoa(g))
 		}
 		fmt.Printf("\n%s (used by group %s): %d probe(s) in total, a server is down when %d%% of its tests fail\n", who, strings.Join(gl, ","), p.Probes, p.DownPct)
 		if p.ECS {
@@ -944,19 +953,19 @@ func showDNSTable(sock string) {
 			if s.Healthy {
 				rank, state = "-", "up"
 				if s.Rank > 0 {
-					rank = itoa(s.Rank)
+					rank = core.Itoa(s.Rank)
 				}
 			}
 			addr, last, lastErr := s.Addr, s.LastMS, s.LastError
 			if s.Fallback {
 				// a fallback server is always usable; its state is its check (fallbackcheck.go)
 				addr += " (fallback)"
-				state = fallbackCheckWords(s.Check)
+				state = core.FallbackCheckWords(s.Check)
 				if s.Check != nil {
 					last, lastErr = s.Check.MS, s.Check.Error
 				}
 			}
-			fmt.Printf(f, rank, orDefault(s.Name, "-"), addr, state, fmt.Sprintf("%.2f", s.EWMAMS), fmt.Sprintf("%.2f", last),
+			fmt.Printf(f, rank, core.OrDefault(s.Name, "-"), addr, state, fmt.Sprintf("%.2f", s.EWMAMS), fmt.Sprintf("%.2f", last),
 				strconv.FormatUint(s.Successes, 10), strconv.FormatUint(s.Failures, 10),
 				strconv.FormatUint(s.Served, 10), lastErr)
 		}
@@ -1002,7 +1011,7 @@ func yn(b bool) string {
 }
 
 func interactiveConfigure(path string) error {
-	dc, err := loadConfig(path)
+	dc, err := core.LoadConfig(path)
 	if err != nil {
 		return err
 	}
@@ -1014,7 +1023,7 @@ func interactiveConfigure(path string) error {
 	fmt.Printf("\nCurrently %d group(s) configured.\n", len(dc.Groups))
 	n := p.askInt("How many groups?", len(dc.Groups))
 	for len(dc.Groups) < n {
-		g := newGatewayGroup()
+		g := core.NewGatewayGroup()
 		g.GroupID = len(dc.Groups) + 1
 		dc.Groups = append(dc.Groups, g)
 	}
@@ -1034,7 +1043,7 @@ func interactiveConfigure(path string) error {
 		g.MaxAFNs = p.askInt("Max active forwarders (1-255)", g.MaxAFNs)
 		fmt.Println("    LB methods: roundrobin, weighted, hostpinned, failover")
 		for {
-			m, err := parseLB(p.ask("LB method", g.LBMethod.String()))
+			m, err := core.ParseLB(p.ask("LB method", g.LBMethod.String()))
 			if err == nil {
 				g.LBMethod = m
 				break
@@ -1057,7 +1066,7 @@ func interactiveConfigure(path string) error {
 		queries := p.ask("Probe queries (comma separated, \"name[ TYPE]\")", strings.Join(qs, ","))
 		dc.DNS.Queries = nil
 		for _, q := range splitList(queries) {
-			var dq DNSQuery
+			var dq core.DNSQuery
 			b, _ := json.Marshal(q)
 			if err := dq.UnmarshalJSON(b); err != nil {
 				return err
@@ -1076,7 +1085,7 @@ func interactiveConfigure(path string) error {
 	if err := dc.Validate(); err != nil {
 		return fmt.Errorf("not saved: %w", err)
 	}
-	if err := dc.save(path); err != nil {
+	if err := dc.Save(path); err != nil {
 		return err
 	}
 	fmt.Printf("\nConfiguration saved to %s\n", path)

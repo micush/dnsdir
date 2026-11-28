@@ -20,6 +20,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"dnsdir/internal/cluster"
+	"dnsdir/internal/core"
 )
 
 // The troubleshooting bundle: everything about a node (and, through the cluster, every node) that helps to find out why
@@ -30,23 +33,20 @@ import (
 //	  README.txt           what is in it, which nodes answered, what was removed
 //	  <node>/…             one folder per node (see tshootNode)
 
-const (
-	tshootNodeMax  = 3 << 20          // one node's compressed bundle must fit the peer channel
-	tshootCmdMax   = 512 << 10        // the most one command's output may add
-	tshootCmdTime  = 8 * time.Second  // the longest any command may run
-	tshootLogLines = 20000            // newest log lines
-	tshootNodeTime = 60 * time.Second // the most one node may take
-	tshootCapSecs  = 8                // seconds of ARP / neighbor-discovery capture per interface (when asked for)
-	tshootRedacted = "<removed>"
-)
+const tshootNodeMax = 3 << 20
+
+const tshootCmdMax = 512 << 10
+
+const tshootCmdTime = 8 * time.Second
+
+const tshootLogLines = 20000
+
+const tshootNodeTime = 60 * time.Second
+
+const tshootCapSecs = 8
 
 // A key whose value is a secret: passwords, the gateway key, tokens, join codes, private keys.
 var tshootSecretKey = regexp.MustCompile(`(?i)(^|_)(pass|passwd|password|secret|token|key|psk|private|cookie|csrf|code|auth|community|communities)($|_)`)
-
-// A secret written in free text (an FRR configuration, a command's output).  After the word may come a key id and "md5"
-// (ip ospf message-digest-key 1 md5 SECRET) and an encryption type (password 7 HASH): they are skipped, the secret is
-// what follows.
-var tshootSecretText = regexp.MustCompile(`(?i)\b(password|passwd|secret|md5|community|key|auth-key)([ =:]+)(?:[0-9]{1,3} )?(?:md5 )?(?:[0-9] )?(\S+)`)
 
 // redactJSON returns v with the value of every secret key replaced, however deep.
 func redactJSON(v any) (any, int) {
@@ -61,11 +61,11 @@ func redactJSON(v any) (any, int) {
 					case nil:
 					case string:
 						if tv != "" {
-							t[k], n = tshootRedacted, n+1
+							t[k], n = core.TshootRedacted, n+1
 						}
 					case bool, float64:
 					default:
-						t[k], n = tshootRedacted, n+1
+						t[k], n = core.TshootRedacted, n+1
 					}
 					continue
 				}
@@ -81,17 +81,6 @@ func redactJSON(v any) (any, int) {
 		return x
 	}
 	return walk(v), n
-}
-
-// redactText removes the secrets written in free text.
-func redactText(s string) (string, int) {
-	n := 0
-	out := tshootSecretText.ReplaceAllStringFunc(s, func(m string) string {
-		n++
-		p := tshootSecretText.FindStringSubmatch(m)
-		return p[1] + p[2] + tshootRedacted
-	})
-	return out, n
 }
 
 // tshootBundle collects one node's files.
@@ -142,7 +131,7 @@ func (b *tshootBundle) putJSON(name string, v any) {
 }
 
 func (b *tshootBundle) putText(name, text string) {
-	t, n := redactText(text)
+	t, n := core.RedactText(text)
 	b.mu.Lock()
 	b.removed += n
 	b.mu.Unlock()
@@ -198,7 +187,7 @@ func tshootSysctl() string {
 // TshootNode collects this node's bundle as a .tgz (see the layout in tshootFiles).  capture adds a short capture of ARP and
 // neighbor-discovery traffic on every gateway interface.
 func (m *Mgmt) TshootNode(capture bool, actor string) ([]byte, error) {
-	warnf("troubleshooting bundle: collected on this node for %s", actor)
+	core.Warnf("troubleshooting bundle: collected on this node for %s", actor)
 	ctx, cancel := context.WithTimeout(context.Background(), tshootNodeTime)
 	defer cancel()
 	b := &tshootBundle{files: map[string][]byte{}}
@@ -226,10 +215,10 @@ func (m *Mgmt) TshootNode(capture bool, actor string) ([]byte, error) {
 		b.putJSON("dnsdir/config.json", dc)
 	})
 	do(func() { b.putJSON("dnsdir/config-versions.json", m.VersionsList()) })
-	do(func() { b.putJSON("dnsdir/dns-forward-failures.json", recentFwdFailures()) })
+	do(func() { b.putJSON("dnsdir/dns-forward-failures.json", core.RecentFwdFailures()) })
 	do(func() { // who asked for what in the last ten minutes (top clients and domains, types, transports)
 		now := time.Now()
-		b.putJSON("dnsdir/dns-queries-last-10-min.json", qstats.Query(now.Add(-10*time.Minute), now, QFilter{}))
+		b.putJSON("dnsdir/dns-queries-last-10-min.json", core.Qstats.Query(now.Add(-10*time.Minute), now, core.QFilter{}))
 	})
 	do(func() {
 		if m.cl != nil && m.cl.Enabled() {
@@ -275,14 +264,14 @@ func (m *Mgmt) TshootNode(capture bool, actor string) ([]byte, error) {
 	})
 	do(func() {
 		if m.gwFn != nil {
-			b.putJSON("dnsdir/gateways-reported-to-the-cluster.json", m.localGateways())
+			b.putJSON("dnsdir/gateways-reported-to-the-cluster.json", m.LocalGateways())
 		}
 	})
 	do(func() { b.putJSON("dnsdir/update.json", m.UpdateStatus()) })
 	do(func() { b.putJSON("dnsdir/update-history.json", m.upd.History(30)) })
 	do(func() { b.putJSON("dnsdir/virtual-mac-tests.json", vmacAll()) })
 	do(func() {
-		b.putJSON("dnsdir/host-last-hour.json", hoststats.Query(time.Now().Add(-time.Hour), time.Now()))
+		b.putJSON("dnsdir/host-last-hour.json", core.Hoststats.Query(time.Now().Add(-time.Hour), time.Now()))
 	})
 	do(func() {
 		if m.tshootFn != nil {
@@ -292,7 +281,7 @@ func (m *Mgmt) TshootNode(capture bool, actor string) ([]byte, error) {
 		}
 	})
 	do(func() {
-		res, err := ReadLog(LogQuery{Limit: tshootLogLines})
+		res, err := core.ReadLog(core.LogQuery{Limit: tshootLogLines})
 		if err != nil {
 			b.fail("dnsdir/log.txt", err)
 			return
@@ -309,7 +298,7 @@ func (m *Mgmt) TshootNode(capture bool, actor string) ([]byte, error) {
 	do(func() {
 		var sb strings.Builder
 		host, _ := os.Hostname()
-		fmt.Fprintf(&sb, "collected %s\nhost %s\ndnsdir v%s\ngo %s %s/%s\nstate dir %s\nconfig %s\n\n", time.Now().Format(time.RFC3339), host, version(), runtime.Version(), runtime.GOOS, runtime.GOARCH, m.stateDir, m.confPath)
+		fmt.Fprintf(&sb, "collected %s\nhost %s\ndnsdir v%s\ngo %s %s/%s\nstate dir %s\nconfig %s\n\n", time.Now().Format(time.RFC3339), host, core.Version(), runtime.Version(), runtime.GOOS, runtime.GOARCH, m.stateDir, m.confPath)
 		sb.WriteString("# uname -a\n" + tshootRun("uname", "-a"))
 		sb.WriteString("\n# /etc/os-release\n" + tshootFile("/etc/os-release"))
 		sb.WriteString("\n# virtualization\n" + tshootRun("systemd-detect-virt"))
@@ -419,7 +408,7 @@ func (m *Mgmt) TshootNode(capture bool, actor string) ([]byte, error) {
 	sort.Strings(names)
 	host, _ := os.Hostname()
 	var rd strings.Builder
-	fmt.Fprintf(&rd, "Troubleshooting bundle of %s, dnsdir v%s, collected %s.\n", host, version(), time.Now().Format(time.RFC3339))
+	fmt.Fprintf(&rd, "Troubleshooting bundle of %s, dnsdir v%s, collected %s.\n", host, core.Version(), time.Now().Format(time.RFC3339))
 	fmt.Fprintf(&rd, "%d secrets were removed (passwords, the gateway key, tokens, join codes, private keys).\n\nFiles:\n", b.removed)
 	for _, n := range names {
 		fmt.Fprintf(&rd, "  %-45s %d bytes\n", n, len(b.files[n]))
@@ -508,7 +497,7 @@ func untarFiles(tgz []byte) (map[string][]byte, error) {
 // TshootCluster collects the bundle of every node (this one directly, the others through the cluster relay, all at once)
 // into one .tgz with a folder per node; a node that cannot be reached has a file saying why.
 func (m *Mgmt) TshootCluster(capture bool, actor string) ([]byte, error) {
-	targets := clusterTargets(m)
+	targets := cluster.ClusterTargets(m.cl)
 	type res struct {
 		files map[string][]byte
 		err   error
@@ -536,7 +525,7 @@ func (m *Mgmt) TshootCluster(capture bool, actor string) ([]byte, error) {
 				ctx, cancel := context.WithTimeout(context.Background(), tshootNodeTime+15*time.Second)
 				defer cancel()
 				body, _ := json.Marshal(map[string]any{"enabled": capture})
-				resp, err := m.cl.Relay(ctx, t.Addr, proxyReq{User: actor, Method: "POST", Path: "/api/tshoot/node", CT: "application/json", Body: body})
+				resp, err := m.cl.Relay(ctx, t.Addr, core.ProxyReq{User: actor, Method: "POST", Path: "/api/tshoot/node", CT: "application/json", Body: body})
 				if err != nil {
 					results[i].err = err
 					return
@@ -549,7 +538,7 @@ func (m *Mgmt) TshootCluster(capture bool, actor string) ([]byte, error) {
 					Error string `json:"error"`
 				}
 				if json.Unmarshal(resp.Body, &env) != nil || resp.Status != http.StatusOK || !env.OK {
-					msg := firstNonEmpty(env.Error, fmt.Sprintf("answered %d", resp.Status))
+					msg := core.FirstNonEmpty(env.Error, fmt.Sprintf("answered %d", resp.Status))
 					if resp.Status == http.StatusNotFound || strings.Contains(msg, "always acts on the node you are logged in to") {
 						msg = "this node's version has no troubleshooting bundle: update it"
 					}
@@ -568,7 +557,7 @@ func (m *Mgmt) TshootCluster(capture bool, actor string) ([]byte, error) {
 	used := map[string]int{}
 	ok := 0
 	for i, t := range targets {
-		name := strings.Trim(capNameRe.ReplaceAllString(t.Name, "_"), "_")
+		name := strings.Trim(core.CapNameRe.ReplaceAllString(t.Name, "_"), "_")
 		if name == "" {
 			name = "node"
 		}
@@ -597,43 +586,15 @@ func (m *Mgmt) TshootCluster(capture bool, actor string) ([]byte, error) {
 }
 
 // vmacAll lists the last virtual-MAC test of every gateway.
-func vmacAll() []VmacResult {
-	vmacResults.Lock()
-	defer vmacResults.Unlock()
-	out := make([]VmacResult, 0, len(vmacResults.m))
-	for _, r := range vmacResults.m {
+func vmacAll() []core.VmacResult {
+	core.VmacResults.Lock()
+	defer core.VmacResults.Unlock()
+	out := make([]core.VmacResult, 0, len(core.VmacResults.M))
+	for _, r := range core.VmacResults.M {
 		out = append(out, r)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].GroupID < out[j].GroupID })
 	return out
-}
-
-// ── the web side ─────────────────────────────────────────────────────────────
-
-func (w *WebServer) registerTshoot(mux *http.ServeMux) {
-	// this node's own bundle (what the cluster-wide one asks of every other node)
-	mux.HandleFunc("POST /api/tshoot/node", w.authed(w.op("tshoot.node", nil)))
-	// the bundle of every node, asked of the node you are logged in to: it asks the others itself
-	mux.HandleFunc("GET /api/tshoot/download", w.authed(w.handleTshootDownload))
-}
-
-func (w *WebServer) handleTshootDownload(rw http.ResponseWriter, r *http.Request, s *session) {
-	capture := r.URL.Query().Get("capture") != "0" // the capture is always part of it unless a caller asks otherwise
-	var b []byte
-	var err error
-	if r.URL.Query().Get("all") == "0" {
-		b, err = w.mg.TshootNode(capture, s.user)
-	} else {
-		b, err = w.mg.TshootCluster(capture, s.user)
-	}
-	if err != nil {
-		jsonError(rw, http.StatusInternalServerError, err.Error())
-		return
-	}
-	host, _ := hostnameShort()
-	rw.Header().Set("Content-Type", "application/gzip")
-	rw.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", "dnsdir-tshoot-"+host+"-"+time.Now().Format("20060102-150405")+".tgz"))
-	rw.Write(b)
 }
 
 // tshootTop lists the 30 biggest processes by name (never their command lines).

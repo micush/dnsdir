@@ -1,5 +1,17 @@
 # Changelog
 
+## [v677] - 2026-11-29 — Statistics: clicking a client on page 2 or later no longer jumps Top Clients back to page 1
+
+### Fixed
+- **Monitor ▸ Statistics ▸ Top Clients:** on page 2 or later, clicking a client sent the list back to page 1. The domains of that client did load in Top Domains, but the clicked (highlighted) client was off the page, so it looked as if the click had only reset the list. Cause: `draw` in `webui/app/stats.js` kept one key for both lists (range, tile, picked client, picked domain, picked transport, both filters) and reset *both* pages whenever any part changed. Now each list has its own key and is reset only by what changes its own rows: Top Clients by the range, the tile, the picked domain, the picked transport and its filter; Top Domains by the range, the tile, the picked client and its filter (this matches `internal/core/qstats.go`, where a picked client narrows only the domains and a picked domain or transport only the clients). The same holds the other way round: clicking a domain on page 2 or later of Top Domains keeps that page.
+
+### Verified
+- `node --check webui/app/stats.js`; `go build -o /dev/null .`; `go test -count=1` for `internal/core`, `internal/web`, `internal/mcp` and the version/help tests in `source/`.
+- Headless Chromium (playwright-core) against the real `webui/` with the API mocked (35 clients, 4 pages): Next to page 2, click `10.0.0.13` → the query carried `client=10.0.0.13`, Top Clients stayed on "Page 2 of 4" with that client highlighted, and Top Domains showed only that client's domain; picking a domain then put Top Clients back on page 1 (its rows change). The same script against the v675 tree reproduced the bug (Top Clients on page 1, the picked client not visible).
+
+### Not verified
+- Not checked against a live daemon or in the cluster view (`/api/clusterstats`), which uses the same drawing code.
+
 ## [v676] - 2026-11-29 — amplification protection for a public resolver: RFC 8482 ANY, a UDP size cap, a per-network byte rate and a global UDP cap
 
 ### Added

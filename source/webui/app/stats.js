@@ -55,7 +55,7 @@ VIEWS.stats = (() => {
   };
 
   let status, bar, cnote, tiles, chartBox, pies, tops, upds, foot, rangeBtns, fromIn, toIn, customRow;
-  let range = "1h", qpsView = false, clientsView = false, sel = "", pickClient = "", pickDomain = "", pickProto = "", last = null, lastAt = 0, seq = 0, topPage = { c: 0, d: 0 }, topKey = "", cFilter = "", dFilter = "", filterTimer = 0;
+  let range = "1h", qpsView = false, clientsView = false, sel = "", pickClient = "", pickDomain = "", pickProto = "", last = null, lastAt = 0, seq = 0, topPage = { c: 0, d: 0 }, topKey = { c: "", d: "" }, cFilter = "", dFilter = "", filterTimer = 0;
 
   // ── fetching ──
   // the picked node (Node menu in the top bar) answers; pick another member there
@@ -777,8 +777,10 @@ VIEWS.stats = (() => {
     drawChart(d);
     clear(pies).append(donut("Query types" + kindLabel(), d.types, TYPE_CLS, 8), donut("Transport" + kindLabel(), d.protos, PROTO_CLS, 6, { picked: pickProto, onPick: pickP, can: PROTO_PICKABLE }));
     const sumOf = (l) => l.reduce((a, e) => a + e.count, 0);
-    const tk = [range, sel, pickClient, pickDomain, pickProto, cFilter, dFilter].join("|");   // a different question starts on page one
-    if (tk !== topKey) { topKey = tk; topPage = { c: 0, d: 0 }; }
+    // a different question starts a list on page one, but only the list whose rows it changes: picking a client changes
+    // the domains, not the clients, so Top Clients stays on the page the click was made on (and the other way round)
+    const tk = { c: [range, sel, pickDomain, pickProto, cFilter].join("|"), d: [range, sel, pickClient, dFilter].join("|") };
+    for (const k of ["c", "d"]) if (tk[k] !== topKey[k]) { topKey[k] = tk[k]; topPage[k] = 0; }
     fill(tops, 
       topTable("Top Clients" + kindLabel(": "), d.clients, pickDomain || (pickProto && d.proto) ? sumOf(d.clients) : shareBase(d), true,
         { picked: pickClient, onPick: pickC, onClear: () => (pickDomain ? pickD("") : pickP("")),

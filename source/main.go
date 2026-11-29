@@ -248,6 +248,14 @@ DNS proxy ("dns" block at the top level of the config):
   client_exempt      networks never rate limited (still subject to allowed_clients)
   client_limits      a rate of its own for one client or network, one entry each: "192.168.1.5 50" (queries per second;
                      burst twice that, at least 10). Applies even when client_rate is 0 or the network is in client_exempt
+  any_action         ANY queries (RFC 8482): hinfo (default; one HINFO "RFC8482" record), truncate (UDP: TC, full
+                     answer over TCP), refused, or full (resolved like any other type)
+  max_udp_size       largest UDP answer in bytes, 512-65535 (default 1232); a bigger one goes out truncated (TC)
+  client_byte_rate   bytes per second of UDP answers one client network (IPv4 /24, IPv6 /56) may get; 0 (default)
+                     = no limit; client_byte_burst (0 = twice the rate) at once; over it client_action applies
+  udp_global_qps     UDP queries per second one gateway answers on this node, all clients together; 0 = no cap
+  udp_global_bytes   bytes per second of UDP answers, all clients together; 0 = no cap
+  udp_global_action  over a global cap: truncate (default) or drop
   sortlist_on        true (default) uses sortlist; false keeps the list but does not sort
   sortlist           per-client-network order of the A/AAAA records in answers, one entry each:
                      "client-network: preferred-network, ...", e.g. ["10.1.0.0/16: 10.1.0.0/16, 10.0.0.0/8"];
@@ -867,6 +875,15 @@ func showDNSTable(sock string) {
 			Action   string            `json:"client_action"`
 			Denied   uint64            `json:"denied"`
 			Limited  uint64            `json:"limited"`
+			AnyAct   string            `json:"any_action"`
+			AnyN     uint64            `json:"any_answered"`
+			MaxUDP   int               `json:"max_udp_size"`
+			UDPTrunc uint64            `json:"udp_truncated"`
+			ByteRate int               `json:"client_byte_rate"`
+			ByteLim  uint64            `json:"byte_limited"`
+			GlobQPS  int               `json:"udp_global_qps"`
+			GlobB    int               `json:"udp_global_bytes"`
+			GlobLim  uint64            `json:"global_limited"`
 		} `json:"pools"`
 		Listeners []string `json:"listeners"`
 		Queries   uint64   `json:"queries"`
@@ -908,6 +925,17 @@ func showDNSTable(sock string) {
 			fmt.Printf("client rate limit: %d queries/s per client (burst %d), over the limit: %s; %d queries turned away\n", p.Rate, p.Burst, p.Action, p.Limited)
 		} else {
 			fmt.Println("client rate limit: off")
+		}
+		fmt.Printf("amplification: ANY answered %s (%d), UDP answers at most %d bytes (%d truncated)\n", p.AnyAct, p.AnyN, p.MaxUDP, p.UDPTrunc)
+		if p.ByteRate > 0 {
+			fmt.Printf("byte limit: %d bytes/s per client network (IPv4 /24, IPv6 /56); %d answers held back\n", p.ByteRate, p.ByteLim)
+		} else {
+			fmt.Println("byte limit: off")
+		}
+		if p.GlobQPS > 0 || p.GlobB > 0 {
+			fmt.Printf("global UDP cap: %d queries/s, %d bytes/s (0 = none); %d held back\n", p.GlobQPS, p.GlobB, p.GlobLim)
+		} else {
+			fmt.Println("global UDP cap: off")
 		}
 		if p.DoH != 0 {
 			fmt.Printf("DNS over HTTPS: served to clients on port %d at /dns-query (the GUI certificate)\n", p.DoH)

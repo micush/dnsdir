@@ -242,6 +242,9 @@ func (f *DNSFrontend) resolveVia(query []byte, tcp bool, via uint8, client netip
 	if isUpdateMsg(query) {
 		return f.handleUpdate(query, tcp, client)
 	}
+	if p := f.pool(); !tcp && p != nil {
+		clampQueryUDPSize(query, p.Cfg.MaxUDP()) // the upstream truncates what would not fit (udpguard.go)
+	}
 	var t0 time.Time
 	timed := !probe && f.gw.sampled()
 	if timed {
@@ -255,6 +258,8 @@ func (f *DNSFrontend) resolveVia(query []byte, tcp bool, via uint8, client netip
 	var resp []byte
 	if p := f.pool(); !probe && p != nil && qi.ok && p.familyDrops(client, qi.qtype) {
 		resp = ErrorResponse(query, rcodeNoError) // the family this client does not get: no records, counted like any answer
+	} else if a := f.anyAnswer(query, &qi, tcp, probe); a != nil {
+		resp = a // RFC 8482 (udpguard.go)
 	} else {
 		resp = f.resolveRaw(query, tcp, client, &qi)
 	}
@@ -548,9 +553,32 @@ func (f *DNSFrontend) answerUDP(j udpJob) {
 		}
 	}()
 	defer recoverPanicFrom("a UDP query from ", j.client)
-	if resp := f.resolve(j.q, false, addrOf(j.client)); resp != nil {
+	client := addrOf(j.client)
+	p := f.pool()
+	if p != nil {
+		if r, ok := p.udpAdmit(j.q, client, f.addr); !ok { // the global cap, before any work is done (udpguard.go)
+			if r != nil {
+				j.rep.WriteTo(r, j.client)
+			}
+			return
+		}
+	}
+	resp := f.resolve(j.q, false, client)
+	if p != nil {
+		resp = p.udpGuard(j.q, resp, client, f.addr)
+	}
+	if resp != nil {
 		j.rep.WriteTo(resp, j.client)
 	}
+}
+
+// anyAnswer is the pool's answer to an ANY query (nil: resolve it).  The node's own self-check is never changed.
+func (f *DNSFrontend) anyAnswer(query []byte, qi *qinfo, tcp, probe bool) []byte {
+	p := f.pool()
+	if probe || p == nil {
+		return nil
+	}
+	return p.anyAnswer(query, qi, tcp)
 }
 
 // udpWorker answers queries for as long as the frontend runs.  A goroutine per query costs a new stack that has

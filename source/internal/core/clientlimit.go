@@ -215,7 +215,7 @@ func (l *clientLimits) check(client netip.Addr, now time.Time) admitVerdict {
 	b := sh.m[key]
 	if b == nil {
 		if len(sh.m) >= limShardMax {
-			l.makeRoom(sh, now)
+			makeRoom(sh, now)
 		}
 		b = &bucket{tokens: burst, last: now, rate: rate, burst: burst}
 		sh.m[key] = b
@@ -236,7 +236,7 @@ func (l *clientLimits) check(client netip.Addr, now time.Time) admitVerdict {
 
 // makeRoom (sh.mu held) forgets clients whose bucket has refilled completely (they lose nothing), and if that
 // is not enough a few arbitrary ones, whose clients simply start with a full bucket again.
-func (l *clientLimits) makeRoom(sh *limShard, now time.Time) {
+func makeRoom(sh *limShard, now time.Time) {
 	for k, b := range sh.m {
 		if now.Sub(b.last) >= time.Duration(b.burst/b.rate*float64(time.Second)) {
 			delete(sh.m, k)

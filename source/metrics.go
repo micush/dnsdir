@@ -75,6 +75,10 @@ func (s *StatusServer) MetricsText() string {
 		m.add("dnsdir_dns_denied_total", "counter", "Queries refused because the client is not allowed.", pl, float64(p.Denied.Load()))
 		m.add("dnsdir_dns_client_limited_total", "counter", "Queries turned away by a client rate limit.", pl, float64(p.Limited.Load()))
 		m.add("dnsdir_dns_domain_limited_total", "counter", "Queries turned away by a domain rate limit.", pl, float64(p.DomainLimited.Load()))
+		m.add("dnsdir_dns_any_answered_total", "counter", "ANY queries answered by any_action instead of being resolved.", pl, float64(p.AnyAnswered.Load()))
+		m.add("dnsdir_dns_udp_truncated_total", "counter", "UDP answers over the size limit, sent truncated.", pl, float64(p.UDPTruncated.Load()))
+		m.add("dnsdir_dns_byte_limited_total", "counter", "UDP answers held back by the client byte rate.", pl, float64(p.ByteLimited.Load()))
+		m.add("dnsdir_dns_global_limited_total", "counter", "UDP queries or answers held back by the global UDP cap.", pl, float64(p.GlobalLimited.Load()))
 		m.add("dnsdir_dns_using_fallback", "gauge", "1 while only fallback servers are in use.", pl, b2f(p.UsingFallback()))
 		cs := p.Cache.Stats()
 		if cs.On {

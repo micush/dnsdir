@@ -43,6 +43,8 @@ VIEWS.dns = (() => {
           h("header", {}, h("h2", {}, p.key ? "Gateway " + p.key + (p.name ? " · " + p.name : "") : "Shared Pool" + (p.groups.length ? " (Group " + p.groups.join(", ") + ")" : "")),
             p.using_fallback ? pill("every server is down: using the fallback servers", "warn") : null,
             p.client_rate ? pill("limit " + p.client_rate + "/s per client" + (p.limited ? " · " + p.limited.toLocaleString() + " turned away" : ""), p.limited ? "warn" : "info") : null,
+            p.client_byte_rate ? pill("byte limit " + p.client_byte_rate.toLocaleString() + " B/s per network" + (p.byte_limited ? " · " + p.byte_limited.toLocaleString() + " held back" : ""), p.byte_limited ? "warn" : "info") : null,
+            p.udp_global_qps || p.udp_global_bytes ? pill("UDP cap " + [p.udp_global_qps ? p.udp_global_qps.toLocaleString() + " q/s" : "", p.udp_global_bytes ? p.udp_global_bytes.toLocaleString() + " B/s" : ""].filter(Boolean).join(", ") + (p.global_limited ? " · " + p.global_limited.toLocaleString() + " held back" : ""), p.global_limited ? "warn" : "info") : null,
             p.allowed_clients ? pill("allowed clients · " + p.allowed_clients + " network" + (p.allowed_clients === 1 ? "" : "s") + (p.denied ? " · " + p.denied.toLocaleString() + " refused" : ""), p.denied ? "warn" : "info") : null,
             (p.groups.length ? p.groups : [p.key]).some((g) => (addrsOf[g] || []).length) ? null : pill("not answering on this node", "warn")),
           (() => {

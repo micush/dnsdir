@@ -1,5 +1,34 @@
 # Changelog
 
+## [v676] - 2026-11-29 — amplification protection for a public resolver: RFC 8482 ANY, a UDP size cap, a per-network byte rate and a global UDP cap
+
+### Added
+- **`any_action`** (Configure ▸ DNS ▸ Clients ▸ Amplification Protection ▸ ANY queries). An ANY query is no longer resolved and cached by default: it gets RFC 8482's answer, one synthesized `HINFO "RFC8482" ""` record (TTL 3600), on every transport, and never reaches an upstream server. `truncate` sends an empty TC answer over UDP and resolves the query in full over TCP, DoT and DoH; `refused` answers REFUSED; `full` restores the old behaviour. Why: a cached ANY answer made every forged repeat a free, instant large reflection.
+- **`max_udp_size`** (default 1232, 512–65535). The client's EDNS UDP size is lowered to it before the query goes upstream (only when the OPT record is the query's one extra record, so TSIG-signed queries are never changed), and any UDP answer still bigger than this or the client's own size (512 without EDNS) is replaced by an empty answer with the TC bit, keeping the rcode and echoing an OPT record to an EDNS client. Why: the client's advertised size was passed through, so a forged query asking for 4096 got up to 4 KB back.
+- **`client_byte_rate` / `client_byte_burst`**: bytes per second of UDP answers per client network (IPv4 /24, IPv6 /56), off by default; the burst defaults to twice the rate and at least one full answer. Over it `client_action` applies (drop, truncate, refused). `client_exempt` networks are not counted. Why: the query rate cannot see an attacker who stays under it and picks names with large answers.
+- **`udp_global_qps` / `udp_global_bytes` / `udp_global_action`**: caps on all UDP queries and answer bytes of one gateway on this node, in one-second windows, keeping no per-client state, off by default. Over a cap: `truncate` (default) or `drop`. The query cap is checked before any work is done. Why: the per-client limiters remember about 130,000 clients and a forgotten one starts with a full burst, so a flood from forged random addresses got a fresh burst for every packet.
+- All of these act on UDP only, are shared by the cluster, follow the Settings for a gateway with its own `dns` block (`followSettings`), and never limit the node itself (loopback, or the gateway's own address used by the self-check).
+- Counters `any_answered`, `udp_truncated`, `byte_limited` and `global_limited` in the status and `--show-dns` (three new lines), `/metrics` (`dnsdir_dns_any_answered_total`, `dnsdir_dns_udp_truncated_total`, `dnsdir_dns_byte_limited_total`, `dnsdir_dns_global_limited_total`), and pills on Monitor ▸ DNS for the byte limit and the global cap. Held-back answers are logged at most once a minute.
+- README: an "Amplification protection" section with a checklist for running a public resolver (client rate, `forward_updates` off, management ports off the public addresses). help.js: fields and a step-by-step for the new card; `main.go` config reference; config history words turning the new rates on or off as "enabled"/"disabled".
+
+### Changed
+- **Default behaviour change:** ANY queries now get the RFC 8482 answer instead of being resolved, including ANY questions matched by a Policy-Based Resolution row with records. Set `"any_action": "full"` for the old behaviour.
+- **Default behaviour change:** UDP answers are capped at 1232 bytes (was: whatever the client advertised). Clients retry larger answers over TCP. Set `max_udp_size` higher to change it.
+- `makeRoom` in `clientlimit.go` is now a plain function, shared by the client and byte limiters.
+
+### Not changed
+- Update forwarding already had its setting (`forward_updates`, Configure ▸ DNS ▸ Listeners); it is unchanged and is now named in the public-resolver checklist.
+
+### Verified
+- `gofmt -l .` (empty), `go build -o /dev/null .`, `go vet ./...`, `go test -race -count=1 ./...` (all five packages pass), `CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test ./...`, and cross-builds for linux/amd64, arm64, arm, 386 and riscv64 (the cross-builds use the PAM stub; only the native amd64 build is verified with PAM).
+- New `internal/core/udpguard_test.go`: the HINFO answer's wire format with and without EDNS (OPT echoed with the capped size and the DO bit), the other `any_action` values, an ANY query through the frontend not reaching a fake upstream (and reaching it with `full`), EDNS clamping (signed queries untouched, sizes below 512 count as 512), size fitting with rcode kept, the byte rate per /24 and /56 with refill, exemptions and the drop action, the burst default, the global caps with many sources and the drop action, validation and default normalisation, and `followSettings`. `TestHelpCoversEveryField` and `TestFieldHintsAreShort` pass with the new card.
+- Live smoke run on `lo` (VIP 127.0.0.53/8, unicast neighbour, port 5353, a Python stub upstream that honours the EDNS size and logs what it is asked): ANY over UDP (with and without EDNS) and TCP got the one-record HINFO answer and never reached the stub; a client's EDNS 4096 reached the stub as 1232 and a 4,288-byte TXT answer went out truncated over UDP and in full over TCP; 300 queries at once from one /24 with a 4,000 B/s byte rate got 89 answers (about 3,800 bytes); 600 queries at once with `udp_global_qps` 200 got exactly 400 truncated answers; the gateway's own server stayed up throughout; a hot reload to `any_action: full` and `max_udp_size: 4096` sent ANY upstream with size 4096; `--show-dns` showed the settings and counters.
+
+### Not verified
+- The GUI changes (the new card on Configure ▸ DNS ▸ Clients, the two pills on Monitor ▸ DNS) were checked with `node --check` and the help/hint tests only, not in headless Chromium or jsdom, and not against a live login.
+- No multi-node or cluster run: the settings are shared fields like `client_rate` and were not replicated between live daemons in this change.
+- IPv6 clients were covered by unit tests only (the sandbox has no IPv6).
+
 ## [v675] - 2026-11-28 — the Go code is split into packages, and the GUI into one script per page
 
 ### Changed

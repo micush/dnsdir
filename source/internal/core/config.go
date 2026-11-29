@@ -648,6 +648,24 @@ type DNSConfig struct {
 	// DomainLimits cap the queries per second that all clients together may ask for a name: "NAME RATE" ("*.example.com 100"),
 	// NAME written like a policy source name.  A query over the rate gets what ClientAction says (see domainlimit.go).
 	DomainLimits []string `json:"domain_limits,omitempty"`
+	// Amplification protection (udpguard.go).  AnyAction is how a query of type ANY is answered: "hinfo" (the default,
+	// kept as empty in the file: RFC 8482's one synthesized HINFO record, on every transport), "truncate" (over UDP a
+	// short answer with the TC bit, so a real client asks again over TCP and gets the full answer there), "refused",
+	// or "full" (relayed like any other type, as before v676).  MaxUDPSize caps every UDP answer (0 = 1232; 512-65535):
+	// the client's EDNS size is lowered to it before the query goes upstream, and a larger answer is replaced by a
+	// truncated one.  ClientByteRate is the bytes a second of UDP answers one client network (an IPv4 /24 or an IPv6
+	// /56) may get, 0 = no limit, with ClientByteBurst at once (0 = twice the rate, at least one answer of MaxUDPSize);
+	// over it the answer is replaced as ClientAction says.  UDPGlobalQPS and UDPGlobalBytes cap all UDP answers of a
+	// gateway on this node together (0 = no cap), whatever the source addresses, so a flood from forged random sources
+	// cannot get past the per-client limits; over the cap UDPGlobalAction ("truncate", the default, kept empty, or
+	// "drop") applies.  The node itself (loopback) is never limited by any of them, and ClientExempt not by the byte rate.
+	AnyAction       string `json:"any_action,omitempty"`
+	MaxUDPSize      int    `json:"max_udp_size,omitempty"`
+	ClientByteRate  int    `json:"client_byte_rate,omitempty"`
+	ClientByteBurst int    `json:"client_byte_burst,omitempty"`
+	UDPGlobalQPS    int    `json:"udp_global_qps,omitempty"`
+	UDPGlobalBytes  int    `json:"udp_global_bytes,omitempty"`
+	UDPGlobalAction string `json:"udp_global_action,omitempty"`
 	// ClientNames are names given to clients by hand (Statistics ▸ Top clients ▸ right-click ▸ Name…): address -> name.  They are
 	// shown instead of the reverse-DNS name and can be filtered on.  Only the shared Settings' copy is used.
 	ClientNames map[string]string `json:"client_names,omitempty"`
@@ -1261,6 +1279,9 @@ func (c *DNSConfig) followSettings(shared DNSConfig) {
 		c.SortList = nil
 	}
 	c.ClientRate, c.ClientBurst, c.ClientAction = shared.ClientRate, shared.ClientBurst, shared.ClientAction
+	c.AnyAction, c.MaxUDPSize = shared.AnyAction, shared.MaxUDPSize
+	c.ClientByteRate, c.ClientByteBurst = shared.ClientByteRate, shared.ClientByteBurst
+	c.UDPGlobalQPS, c.UDPGlobalBytes, c.UDPGlobalAction = shared.UDPGlobalQPS, shared.UDPGlobalBytes, shared.UDPGlobalAction
 	// The rest of what only the Settings page sets.  A gateway's own pool starts as a copy of the shared block (the
 	// Topology's Edit), so without this it kept the value it was made with: "Accept any certificate from tls:// and
 	// https:// servers" ticked on the Settings page did nothing for a gateway with its own servers, whose tls:// servers
@@ -2002,6 +2023,49 @@ func (d *DNSConfig) validateClients() error {
 	case actTruncate, actRefused:
 	default:
 		return fmt.Errorf("dns: client_action must be drop, truncate or refused, not %q", d.ClientAction)
+	}
+	return d.validateUDPGuard()
+}
+
+// validateUDPGuard checks the amplification settings (udpguard.go) and writes their defaults as empty.
+func (d *DNSConfig) validateUDPGuard() error {
+	switch d.AnyAction {
+	case "", AnyHINFO:
+		d.AnyAction = ""
+	case AnyTruncate, AnyRefused, AnyFull:
+	default:
+		return fmt.Errorf("dns: any_action must be hinfo, truncate, refused or full, not %q", d.AnyAction)
+	}
+	if d.MaxUDPSize == DefaultMaxUDPSize {
+		d.MaxUDPSize = 0
+	}
+	if d.MaxUDPSize != 0 && (d.MaxUDPSize < MinUDPSize || d.MaxUDPSize > 65535) {
+		return errors.New("dns: max_udp_size must be 0 (1232) or 512-65535 bytes")
+	}
+	if d.ClientByteRate < 0 || d.ClientByteRate > 2_000_000_000 {
+		return errors.New("dns: client_byte_rate must be 0-2000000000 bytes per second")
+	}
+	if d.ClientByteRate > 0 && d.ClientByteRate < MinUDPSize {
+		return errors.New("dns: client_byte_rate must be 0 (no limit) or at least 512 bytes per second")
+	}
+	if d.ClientByteBurst < 0 || d.ClientByteBurst > 2_000_000_000 {
+		return errors.New("dns: client_byte_burst must be 0-2000000000 bytes")
+	}
+	if d.UDPGlobalQPS < 0 || d.UDPGlobalQPS > 100_000_000 {
+		return errors.New("dns: udp_global_qps must be 0-100000000 answers per second")
+	}
+	if d.UDPGlobalBytes < 0 || d.UDPGlobalBytes > 2_000_000_000 {
+		return errors.New("dns: udp_global_bytes must be 0-2000000000 bytes per second")
+	}
+	if d.UDPGlobalBytes > 0 && d.UDPGlobalBytes < MinUDPSize {
+		return errors.New("dns: udp_global_bytes must be 0 (no cap) or at least 512 bytes per second")
+	}
+	switch d.UDPGlobalAction {
+	case "", actTruncate:
+		d.UDPGlobalAction = ""
+	case ActDrop:
+	default:
+		return fmt.Errorf("dns: udp_global_action must be truncate or drop, not %q", d.UDPGlobalAction)
 	}
 	return nil
 }

@@ -75,6 +75,14 @@ const DNS_FIELDS = [
   { shared: true, k: "client_limits", l: "Per-client limits", t: "rows", rows: "limits", wide: true, hint: "Address or network, queries/s." },
   { shared: true, k: "domain_limits", l: "Per-domain limits", t: "rows", rows: "domainlimits", wide: true },
   { shared: true, k: "client_exempt", l: "Never limited", t: "rows", rows: "exempt", wide: true, hint: "Exempt from the rate limit." },
+  { section: "Amplification Protection", cols: 3, note: "UDP only. Per node." },
+  { shared: true, k: "any_action", l: "ANY queries", t: "select", options: ["hinfo", "truncate", "refused", "full"], hint: "hinfo = RFC 8482." },
+  { shared: true, k: "max_udp_size", l: "Largest UDP answer (bytes)", t: "int", def: 1232, min: 512, max: 65535 },
+  { shared: true, k: "client_byte_rate", l: "Bytes per second per network", t: "int", min: 0, max: 2000000000, hint: "IPv4 /24, IPv6 /56. 0 = off." },
+  { shared: true, k: "client_byte_burst", l: "Byte burst", t: "int", min: 0, max: 2000000000, hint: "0 = twice the rate." },
+  { shared: true, k: "udp_global_qps", l: "All clients: queries per second", t: "int", min: 0, max: 100000000, hint: "0 = no cap." },
+  { shared: true, k: "udp_global_bytes", l: "All clients: bytes per second", t: "int", min: 0, max: 2000000000, hint: "0 = no cap." },
+  { shared: true, k: "udp_global_action", l: "Over the global cap", t: "select", options: ["truncate", "drop"] },
   { section: "Client network (ECS)" },
   { shared: true, k: "ecs", l: "Pass the client's network to the servers", t: "bool" },
   { shared: true, k: "ecs_prefix4", l: "IPv4 prefix bits", t: "int", def: 24, min: 1, max: 32 },
@@ -1580,7 +1588,7 @@ const makeConfigView = (only) => {
         ["Listeners", ["Listeners"]],
         ["Resolution", ["Policy-Based Resolution", "Sort List", "Conditional Forwarding", "Block Lists", "Fast Lane"]],
         ["Cache & ECS", ["Cache", "Query hardening", "Client network (ECS)"]],
-        ["Clients", ["Client Rate Limiting"]],
+        ["Clients", ["Client Rate Limiting", "Amplification Protection"]],
       ];
       const titleOf = (c) => ((c.querySelector("header h2") || {}).textContent || "");
       const panes = TABS.map(() => h("div", { role: "tabpanel" }));

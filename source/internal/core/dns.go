@@ -311,6 +311,10 @@ type Pool struct {
 	Denied        atomic.Uint64 // refused: the client is not in allowed_clients
 	Limited       atomic.Uint64 // turned away: the client was over client_rate
 	DomainLimited atomic.Uint64 // turned away: the name was over a domain_limits line
+	AnyAnswered   atomic.Uint64 // ANY queries answered by any_action instead of being resolved (udpguard.go)
+	UDPTruncated  atomic.Uint64 // UDP answers over max_udp_size or the client's EDNS size, replaced by a truncated one
+	ByteLimited   atomic.Uint64 // UDP answers held back: the client network was over client_byte_rate
+	GlobalLimited atomic.Uint64 // UDP queries or answers held back by udp_global_qps or udp_global_bytes
 
 	avoid    nameAvoid    // servers that timed out on a name lately (slowname.go)
 	sorts    []sortRule   // the dns block's sortlist, parsed (sortlist.go)
@@ -322,15 +326,18 @@ type Pool struct {
 	logSec   atomic.Int64 // the second policy matches are being counted for, how many were logged, how many were not
 	logN     atomic.Int64
 	logSupp  atomic.Int64
-	allow    nameSet       // names no block list or blocking policy row refuses (blocklists.go)
-	blockRow sync.Map      // block list key -> *policyRule that answers for it
-	lim      *clientLimits // nil when no client list or rate is configured (clientlimit.go)
-	Dlim     *domainLimits `json:"-"` // nil when no domain_limits line is configured (domainlimit.go)
-	fwd      *fwdRouter    // nil when no server carries a zone list (fwdzones.go)
+	allow    nameSet        // names no block list or blocking policy row refuses (blocklists.go)
+	blockRow sync.Map       // block list key -> *policyRule that answers for it
+	lim      *clientLimits  // nil when no client list or rate is configured (clientlimit.go)
+	Dlim     *domainLimits  `json:"-"` // nil when no domain_limits line is configured (domainlimit.go)
+	blim     *byteLimits    // nil when client_byte_rate is 0 (udpguard.go)
+	gcap     *globalCeiling // nil when neither global UDP cap is set (udpguard.go)
+	glog     guardLog
+	fwd      *fwdRouter // nil when no server carries a zone list (fwdzones.go)
 }
 
 func NewPool(cfg DNSConfig) *Pool {
-	p := &Pool{Cfg: cfg, lim: newClientLimits(cfg), Dlim: newDomainLimits(cfg), sorts: nil}
+	p := &Pool{Cfg: cfg, lim: newClientLimits(cfg), Dlim: newDomainLimits(cfg), blim: newByteLimits(cfg), gcap: newGlobalCeiling(cfg), sorts: nil}
 	if cfg.SortListOn {
 		p.sorts = buildSortRules(cfg.SortList)
 	}

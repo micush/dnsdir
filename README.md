@@ -192,7 +192,7 @@ A pool answers a repeated query from memory for as long as the records' TTLs all
 
 **Failures.** When no server answers, or the answer is SERVFAIL or REFUSED, the failure is remembered for `failure_cache_seconds` (default 60, 0 = off, at most 300), so a name that keeps failing is not sent upstream again and again (RFC 2308 section 7, RFC 9520). The clients get the same SERVFAIL or REFUSED meanwhile; these answers are counted as failed queries and, in the cache statistics, as "answered with a remembered failure" rather than as hits. A failure is forgotten when its time is up, when a real answer for the name arrives, when the name is flushed, and for all names when a server comes back UP. The time is fixed (no backoff), is part of the replicated DNS settings, and failures are never handed to other nodes in the cache warm-up. It needs the cache to be on.
 
-**What is never cached.** Truncated answers, zone transfers, TSIG-signed queries, queries with EDNS options other than a cookie (ECS from the client, NSID and so on), and updates. ANY queries are cached like any other type.
+**What is never cached.** Truncated answers, zone transfers, TSIG-signed queries, queries with EDNS options other than a cookie (ECS from the client, NSID and so on), and updates. ANY queries are answered by `any_action` (see [Amplification protection](#amplification-protection)) and only cached when it is `full`.
 
 **Prefetch.** With `cache_prefetch` on (off by default), an answer that a client asks for when `cache_prefetch_percent` (default 10) percent or less of its life is left, and that has been given out at least `cache_prefetch_hits` times (default 2) since it was cached, is refreshed in the background: the node sends the same query to the servers (the way a client's own query would go, ECS included, but not counted as a query) and replaces the entry, while the client that triggered it still gets the cached answer. Answers that live under 10 seconds, remembered failures and answers of a policy row's own servers are not refreshed; at most 64 refreshes run at once. A refresh that gets SERVFAIL, REFUSED or nothing leaves the entry alone and is tried again at a hit 10 seconds later, while the entry still lives. The settings are shared and do not empty the cache. Counters: `dnsdir_cache_prefetched_total`, `dnsdir_cache_prefetch_failed_total`.
 
@@ -288,7 +288,7 @@ To answer with an address of your own, leave the servers blank and write the ans
 | `CNAME host.example.com` | The name is another name. AnyName looks the target up for the client and answers with the CNAME and what it found. A CNAME cannot be combined with other records |
 | `TTL 300` | Seconds the client may keep the answer (default 60); can appear anywhere in the cell |
 
-Several kinds are separated by `;` (`A 10.5.5.5; AAAA 2001:db8::5; TTL 300`). A query for a type the row has no records of gets "no data", and ANY gets everything. The answer is marked authoritative. A row has either servers or records, not both; the same text in the servers cell also works.
+Several kinds are separated by `;` (`A 10.5.5.5; AAAA 2001:db8::5; TTL 300`). A query for a type the row has no records of gets "no data", and ANY gets everything when `any_action` is `full` (by default an ANY query gets the RFC 8482 answer instead). The answer is marked authoritative. A row has either servers or records, not both; the same text in the servers cell also works.
 
 #### Asking for a different name
 
@@ -355,6 +355,19 @@ These settings are in the top-level `dns` block (Configure ▸ DNS ▸ Clients �
 The node itself (loopback) is always allowed and never limited. Both checks run before the cache. The DNS page and `--show-dns` show the limit and how many queries were refused or turned away, and the log says so at most once a minute.
 
 Counters are per node, so a client that reaches several nodes gets the limit at each. At most about 130,000 clients are tracked at once, so a flood of new addresses cannot grow memory further; a forgotten client simply starts with a full burst. This is per-client *query* limiting, the kind resolvers use, and not response rate limiting (RRL), which protects authoritative servers.
+
+### Amplification protection
+
+A UDP query's source address can be forged, so a resolver open to the internet can be made to send its answers to someone else. Configure ▸ DNS ▸ Clients ▸ **Amplification Protection** keeps those answers small and few. These settings are shared by the cluster, counted per node and per gateway, and act on UDP only: TCP, DoT and DoH answers go to a real address and are never touched. The node itself (loopback, or the gateway's own address for its self-check) is never limited.
+
+- **`any_action`** is how a query of type ANY is answered: `hinfo` (the default, RFC 8482: one synthesized `HINFO "RFC8482" ""` record, on every transport, never sent upstream or cached), `truncate` (over UDP an empty answer with the TC bit, so a real client asks again over TCP and gets the full answer there), `refused`, or `full` (resolved and cached like any other type, as before v676). It also replaces a Policy-Based Resolution row's "ANY gets everything".
+- **`max_udp_size`** is the largest UDP answer, 512 to 65535 bytes (default 1232). The client's EDNS UDP size is lowered to it before the query goes upstream (only when the OPT record is the query's one extra record, so a signed query is never changed), and an answer that is still bigger than this, or than the client's own size (512 without EDNS), is replaced by an empty one with the TC bit, keeping its rcode.
+- **`client_byte_rate`** is the bytes a second of UDP answers one client network may get: an IPv4 /24 or an IPv6 /56, as response rate limiting counts them. 0 (default) is no limit, otherwise at least 512. **`client_byte_burst`** is how many bytes at once (0 = twice the rate, at least one answer of `max_udp_size`). Over it the answer is replaced as `client_action` says (drop, truncate or refused). Networks in `client_exempt` are not counted. This catches what the query rate cannot: a few queries a second for names with large answers.
+- **`udp_global_qps`** and **`udp_global_bytes`** cap all UDP queries and answer bytes of one gateway on this node, whatever the source addresses (0 = no cap). The per-client limits remember at most about 130,000 clients, so a flood from forged random addresses keeps showing them new clients with a full burst; these caps keep no per-client state and hold all the same. The query cap is checked before a query is worked on. Over either, **`udp_global_action`** applies: `truncate` (default; an empty answer with the TC bit, no bigger than the query) or `drop`. Set them a little above your busiest real traffic on one node.
+
+The DNS page shows the byte limit and the global cap with how many answers each held back, `--show-dns` and the status have `any_answered`, `udp_truncated`, `byte_limited` and `global_limited`, and `/metrics` has `dnsdir_dns_any_answered_total`, `dnsdir_dns_udp_truncated_total`, `dnsdir_dns_byte_limited_total` and `dnsdir_dns_global_limited_total`. The log names the latest held-back answer at most once a minute.
+
+For a public resolver also set a client rate (above), switch off update forwarding (`"forward_updates": false`, Configure ▸ DNS ▸ Listeners; see below), and keep the GUI, `/mcp` (served on port 443 of every gateway address), SNMP and `/metrics` off the public addresses with a firewall.
 
 ### Dynamic DNS updates (RFC 2136)
 

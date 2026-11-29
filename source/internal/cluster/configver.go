@@ -392,7 +392,7 @@ func switched(k string, a, b any) (string, bool) {
 		return k + " disabled", true
 	}
 	switch k {
-	case "dot_port", "doh_port", "client_rate":
+	case "dot_port", "doh_port", "client_rate", "client_byte_rate", "udp_global_qps", "udp_global_bytes":
 		an, _ := a.(float64)
 		bn, _ := b.(float64)
 		if an == 0 && bn > 0 {

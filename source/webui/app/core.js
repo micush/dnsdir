@@ -635,7 +635,7 @@ function renderTopbar(force) {
   if (!bar) return;
   const hidden = state.nodes.length < 2;
   const items = hidden ? [] : [["", nodeLabel(selfNode()) + " (this node)", false]].concat(state.nodes.filter((x) => !x.self).map((n) =>
-    [n.addr, nodeLabel(n) + (n.is_primary ? " · primary" : "") + (n.reachable ? "" : " · unreachable"), !n.reachable && n.addr !== state.target]));
+    [n.addr, nodeLabel(n) + (n.is_primary ? " · primary" : "") + (n.reachable ? "" : n.checking ? " · checking…" : " · unreachable"), !n.reachable && n.addr !== state.target]));
   if (!hidden && GW_TABS.includes(state.tab)) items.push(...gwItems());   // nodes, then gateways, then the whole cluster
   if (!hidden && CLUSTER_TABS.includes(state.tab)) items.push([CLUSTER, "Cluster (" + state.nodes.length + ")", false]);
   const sig = JSON.stringify([hidden, items, state.target || ""]);
@@ -1131,7 +1131,7 @@ const membersTable = (v, onRemove, named) => {
     named ? h("td", { class: "nname", title: p.hostname && p.hostname !== p.addr ? p.hostname + "\n" + p.addr : p.addr }, p.hostname || p.addr, p.self ? " ★" : "", soakMark(p.soak_sec)) : h("td", { class: "mono" }, p.addr, p.self ? " ★" : "", soakMark(p.soak_sec)),
     named ? h("td", { class: "mono" }, (p.ips && p.ips.length) ? p.ips.map((ip) => h("div", {}, ip)) : "–") : null,
     h("td", {}, pill(roleOf(p), p.is_primary ? "ok" : "info")),
-    h("td", {}, p.reachable ? pill("yes", "ok") : p.restarting ? pill("restarting", "info") : pill("NO", "bad"), p.updating || p.restarting ? [" ", pill("updating", "warn")] : null),
+    h("td", {}, p.reachable ? pill("yes", "ok") : p.checking ? pill("checking…", "info") : p.restarting ? pill("restarting", "info") : pill("NO", "bad"), p.updating || p.restarting ? [" ", pill("updating", "warn")] : null),
     h("td", { class: "num" }, p.reachable ? p.epoch : "–"),
     h("td", { class: "num" }, p.version || "–"), h("td", { class: "num" }, p.source_version || "–"),
     h("td", {}, p.self ? "now" : when(p.last_seen)),

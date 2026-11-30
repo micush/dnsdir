@@ -25,10 +25,12 @@ type PeerView struct {
 	SoakSec       int    `json:"soak_sec,omitempty"`    // seconds left of the canary soak (0: not soaking)
 	// Restarting: not answering, but it was installing an update when it was last seen (a few minutes ago at most): it is
 	// restarting into the new version, which is not the same as being down
-	Restarting bool      `json:"restarting,omitempty"`
-	SharedRev  uint64    `json:"shared_rev"`
-	LastSeen   time.Time `json:"last_seen,omitempty"`
-	Error      string    `json:"error,omitempty"`
+	Restarting bool `json:"restarting,omitempty"`
+	// Checking: no answer from it yet since this node started (the first round is still out): not shown as down
+	Checking  bool      `json:"checking,omitempty"`
+	SharedRev uint64    `json:"shared_rev"`
+	LastSeen  time.Time `json:"last_seen,omitempty"`
+	Error     string    `json:"error,omitempty"`
 	// IPs are the node's addresses (IPv4, IPv6 global and unique local) and GwIPs the ones it uses in the gateway protocol
 	IPs   []string `json:"ips,omitempty"`
 	GwIPs []string `json:"gw_ips,omitempty"`

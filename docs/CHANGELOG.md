@@ -1,5 +1,16 @@
 # Changelog
 
+## [v679] - 2026-11-30 — The other nodes no longer show as down right after an update
+
+### Changed
+- **The other nodes no longer all show as down right after an update.** A node that had just restarted into a new version waited one sync interval before asking the others how they were, and until then its Upgrade, Cluster and Topology pages showed every other node as **NO** / "not answering". The others were fine; this node had simply not asked yet. Now:
+  - The first round goes out as soon as the node starts, not after an interval, so it knows how the others are within a second or two.
+  - Until a node has had its first answer from another one, that one shows as **checking…** (Upgrade and Cluster pages, the node picker) and grey "checking…" on Topology, never as down. A node that is asked and does not answer shows as down, as before.
+
+### Verified
+- `TestRestartedNodeChecksBeforeSayingDown`: right after a restart the others are "checking" on the Upgrade and Cluster pages, not down; with a 2-minute sync interval the first round still brings them back within moments (the test fails when the first round waits for the interval); a node that is asked and does not answer is down.
+- `gofmt`, `go vet ./...`, `go test -race ./...`, `node --check` of every script; the archive extracts and builds with the updater's own command.
+
 ## [v678] - 2026-11-30 — Updates fetched in pieces
 
 ### Changed

@@ -21,6 +21,7 @@ type CanvasNode struct {
 	Strain    []string    `json:"strain,omitempty"`      // what is over the limit (the shape is yellow while there is anything)
 	Paused    bool        `json:"node_paused,omitempty"` // the whole node is paused (Operate ▸ Node), as opposed to this gateway being paused there
 	Reachable bool        `json:"reachable"`
+	Checking  bool        `json:"checking,omitempty"` // no answer from it yet since this node started: not shown as down
 	Version   string      `json:"version,omitempty"`
 	VerDiff   bool        `json:"version_differs,omitempty"`
 	Behind    bool        `json:"behind,omitempty"` // has not caught up with the primary's shared settings

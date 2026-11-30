@@ -35,7 +35,9 @@ type UpdateNode struct {
 	SoakSec   int    `json:"soak_sec,omitempty"`
 	// Restarting: not answering, but it was installing an update when last seen (see PeerView.Restarting)
 	Restarting bool `json:"restarting,omitempty"`
-	Behind     bool `json:"behind"`
+	// Checking: this node has not had an answer from it yet since it started (its first round is still out): not shown as down
+	Checking bool `json:"checking,omitempty"`
+	Behind   bool `json:"behind"`
 	// Fetching: the release this node is fetching from the others (in pieces, in the background), how far it is, and the last thing that
 	// went wrong (it is tried again); absent when it is not fetching, and from older nodes
 	Fetching string `json:"fetching,omitempty"`

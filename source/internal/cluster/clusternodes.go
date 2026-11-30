@@ -53,7 +53,7 @@ func (c *Cluster) CanvasNodesEx(gid int, selfStatus, selfDetail string, selfPaus
 	}
 	out := make([]core.CanvasNode, 0, len(view.Peers))
 	for _, p := range view.Peers {
-		n := core.CanvasNode{Addr: p.Addr, Name: p.Hostname, Self: p.Self, Role: p.Role, Reachable: p.Reachable, Version: p.Version,
+		n := core.CanvasNode{Addr: p.Addr, Name: p.Hostname, Self: p.Self, Role: p.Role, Reachable: p.Reachable, Checking: p.Checking, Version: p.Version,
 			Updating: p.Updating, SoakSec: p.SoakSec, UpdateErr: p.UpdateFailed, Error: p.Error}
 		n.Hostname = p.Hostname
 		n.NodeID = p.NodeID
@@ -95,6 +95,11 @@ func (c *Cluster) CanvasNodesEx(gid int, selfStatus, selfDetail string, selfPaus
 				// which node you ask); in any other state the gateway's own reason on this node is the more useful text
 				n.Detail = "Serving this gateway"
 			}
+		case !p.Reachable && !n.Excluded && p.Checking:
+			// this node has just started (an update, say) and has not had its first answer from that one yet: not down
+			n.Gw = "checking"
+			n.Status, n.Label = "idle", "checking…"
+			n.Detail = "This node has just started and is still asking that one how it is"
 		case !p.Reachable && !n.Excluded && p.Restarting:
 			// installing an update and restarting into it: not down, and not shown red (it is back in about a minute)
 			n.Gw = "updating"

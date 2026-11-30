@@ -38,12 +38,12 @@ VIEWS.updates = (() => {
     const rows = v.nodes.map((n) => {
       // fetching: the release is coming to that node in the background (it is not a failure: a piece that is cut off is asked for again)
       const fetching = n.fetching ? h("span", { title: n.fetch_error ? "Trying again: " + n.fetch_error : "Fetching v" + n.fetching + " from the other nodes" }, pill("fetching v" + n.fetching + " " + (n.fetch_pct || 0) + "%", n.fetch_error ? "warn" : "info")) : null;
-      const state = n.updating || n.restarting ? pill("updating", "warn") : fetching ? fetching : n.failed ? pill("failed v" + n.failed, "bad") : n.behind ? pill("behind", "warn") : pill("ok", "ok");
+      const state = n.checking ? h("span", { class: "muted" }, "–") : n.updating || n.restarting ? pill("updating", "warn") : fetching ? fetching : n.failed ? pill("failed v" + n.failed, "bad") : n.behind ? pill("behind", "warn") : pill("ok", "ok");
       const cb = h("td", {}, h("input", { type: "checkbox", checked: selected.has(n.addr), disabled: v.intent.auto_all, "aria-label": "Select " + n.addr, onchange: (ev) => { if (ev.target.checked) selected.add(n.addr); else selected.delete(n.addr); VIEWS.updates.poll(); } }));
       return h("tr", { class: n.self ? "local" : "" }, v.clustered ? cb : null,
         h("td", { class: "mono" }, n.addr, n.self ? " ★" : "", soakMark(n.soak_sec)),
         h("td", {}, n.running || "–"), h("td", {}, n.source || "–"),
-        h("td", {}, n.reachable ? pill("yes", "ok") : n.restarting ? pill("restarting", "info") : pill("NO", "bad")),
+        h("td", {}, n.reachable ? pill("yes", "ok") : n.checking ? pill("checking…", "info") : n.restarting ? pill("restarting", "info") : pill("NO", "bad")),
         h("td", {}, n.queued ? pill(v.intent.auto_all ? "auto" : "queued", "info") : ""), h("td", {}, state));
     });
     const heads = (v.clustered ? [""] : []).concat(["Node", "Running", "Source", "Reachable", "Queued", "State"]);

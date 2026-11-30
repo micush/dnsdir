@@ -59,6 +59,8 @@ type PeerStatusMsg struct {
 	SourceVersion string        `json:"source_version"`
 	Updating      bool          `json:"updating"`
 	UpdateFailed  string        `json:"update_failed,omitempty"`
+	// Fetching is the release this node is fetching from the others, and how far it is (srcfetch.go); absent on older nodes
+	Fetching *FetchState `json:"fetching,omitempty"`
 	// UptimeSec is how long this process has been running (the canary soak reads it); absent on older nodes
 	UptimeSec int64 `json:"uptime_sec,omitempty"`
 	// AnycastUp lists the anycast addresses this node announces now, with how long (see AnycastUp); absent on older nodes
@@ -146,6 +148,9 @@ type Cluster struct {
 	anyUp map[string]time.Time // the same for each anycast address (see sampleAnycastUp)
 
 	routes map[string]PeerHandler // what the layers above answer on the cluster port (pattern -> handler; SetRoutes)
+
+	fetch  *srcFetcher     // the release being fetched from the other nodes (srcfetch.go)
+	runCtx context.Context // Run's: a fetch stops with it
 
 	Mg   ClusterHost  `json:"-"`
 	Node *ClusterNode `json:"-"`
@@ -287,6 +292,8 @@ func (c *Cluster) applyListener() {
 	mux.HandleFunc("POST /cluster/peers/unremove", c.peerAuth(c.handlePeerUnremove))
 	mux.HandleFunc("POST /cluster/admin", c.peerAuth(c.handleAdmin))
 	mux.HandleFunc("GET /cluster/source", c.peerAuth(c.handleSource))
+	mux.HandleFunc("GET /cluster/source/info", c.peerAuth(c.handleSourceInfo))
+	mux.HandleFunc("POST /cluster/source/chunk", c.peerAuth(c.handleSourceChunk))
 	mux.HandleFunc("POST /cluster/hist", c.peerAuth(c.handleHist))
 	mux.HandleFunc("POST /cluster/cache", c.peerAuth(c.handleCache))
 	mux.HandleFunc("POST /cluster/users", c.peerAuth(c.handleUsers))
@@ -665,7 +672,7 @@ func (c *Cluster) statusMsg() PeerStatusMsg {
 		Peer:     c.Node.Self(), Epoch: snap.Epoch, Role: snap.Role, PrimaryAddr: snap.PrimaryAddr,
 		Peers: append(c.knownPeers(snap), c.Node.Self()), Removed: snap.Removed,
 		Version: core.Version(), SourceVersion: c.Mg.Updater().OfferedSource(), Updating: c.Mg.Updater().Busy(),
-		UpdateFailed: c.Mg.Updater().FailedFor(), UptimeSec: int64(time.Since(processStart) / time.Second), AnycastUp: c.AnycastReport(), SharedRev: snap.SharedRev, Intent: c.Mg.Updater().Intent(), PrimaryDownSec: c.primaryDownSec(),
+		UpdateFailed: c.Mg.Updater().FailedFor(), Fetching: c.fetchingPtr(), UptimeSec: int64(time.Since(processStart) / time.Second), AnycastUp: c.AnycastReport(), SharedRev: snap.SharedRev, Intent: c.Mg.Updater().Intent(), PrimaryDownSec: c.primaryDownSec(),
 		GwKnown: c.Mg.KnowsGateways(), Gateways: c.Mg.LocalGateways(), NodePaused: c.Mg.NodePaused(), Host: hostLoadPtr(), Addrs: core.EthernetAddrs(), GwIPs: c.Mg.LocalGwIPs(),
 	}
 }
@@ -1304,6 +1311,9 @@ func (c *Cluster) SyncNow() {
 // Run is the background loop: poll peers, pull the primary's state, and
 // consider a software update.  It also drives updates on unclustered nodes.
 func (c *Cluster) Run(ctx context.Context) {
+	c.Mu.Lock()
+	c.runCtx = ctx // a release fetched in the background stops with the node
+	c.Mu.Unlock()
 	for {
 		c.Mu.Lock()
 		iv := time.Duration(c.cfg.SyncIntervalSec) * time.Second
@@ -1594,6 +1604,9 @@ func (c *Cluster) UpdateNodes() []core.UpdateNode {
 		Addr: snap.SelfAddr, Self: true, Reachable: true, Running: core.Version(), Source: c.Mg.Updater().SourceVersion(),
 		Queued: intent.Wants(snap.SelfAddr), Updating: c.Mg.Updater().Busy(), Failed: c.Mg.Updater().FailedFor(),
 	}
+	if fs := c.fetchingPtr(); fs != nil {
+		self.Fetching, self.FetchPct, self.FetchErr = fs.Version, fs.Pct(), fs.Err
+	}
 	self.Behind = core.VersionGreater(self.Source, self.Running)
 	out := []core.UpdateNode{self}
 	if !c.Enabled() {
@@ -1608,6 +1621,9 @@ func (c *Cluster) UpdateNodes() []core.UpdateNode {
 		if pi := c.Info[p.Addr]; pi != nil {
 			n.Restarting = restartingInfo(pi)
 			n.Reachable, n.Running, n.Source, n.Updating, n.Failed = pi.Reachable, pi.Msg.Version, pi.Msg.SourceVersion, pi.Msg.Updating, pi.Msg.UpdateFailed
+			if fs := pi.Msg.Fetching; fs != nil && pi.Reachable {
+				n.Fetching, n.FetchPct, n.FetchErr = fs.Version, fs.Pct(), fs.Err
+			}
 		}
 		out = append(out, n)
 	}
@@ -1628,7 +1644,15 @@ func (c *Cluster) BestSourcePeer(above string) (ClusterPeer, string, bool) {
 	return best, bestVer, best.Addr != ""
 }
 
-// pullSource downloads and stages a peer's source tree.
+// fetchingPtr is Fetching for the status message (nil: no fetch).
+func (c *Cluster) fetchingPtr() *FetchState {
+	if fs, ok := c.Fetching(); ok {
+		return &fs
+	}
+	return nil
+}
+
+// pullSource downloads and stages a peer's source tree in one request (the tests; the nodes fetch it in pieces, srcfetch.go).
 func (c *Cluster) PullSource(ctx context.Context, peer ClusterPeer) (string, error) {
 	var buf bytes.Buffer
 	err := c.callRaw(ctx, peer, "GET", "/cluster/source", nil, func(r io.Reader) error {
@@ -1680,7 +1704,9 @@ func (c *Cluster) ShouldWaitForOthers(target string, intent core.UpdateIntent) b
 		if pi.Msg.Updating {
 			return true
 		}
-		if p.Addr < snap.SelfAddr && intent.Wants(p.Addr) && core.VersionGreater(target, pi.Msg.Version) && pi.Msg.UpdateFailed != target {
+		// one that is still fetching the release is not waited for: the ones that have it go first, and it goes when it has it
+		fetching := pi.Msg.Fetching != nil && pi.Msg.Fetching.Version == target
+		if p.Addr < snap.SelfAddr && intent.Wants(p.Addr) && core.VersionGreater(target, pi.Msg.Version) && pi.Msg.UpdateFailed != target && !fetching {
 			if heldBySafety(p.Addr, pi.Msg.Gateways, members) {
 				continue
 			}

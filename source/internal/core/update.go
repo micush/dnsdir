@@ -98,6 +98,22 @@ type Updater struct {
 	phase      string
 	lastDetail string
 	waiting    string
+
+	// srcMu: one change to the staged source tree, or one read of it, at a time (a release fetched in the background is staged while
+	// the node may be building another).  arch is the tree packed for the other nodes, kept so that every piece of it a node asks
+	// for comes from the same bytes; srcGen counts the changes to the tree, so a changed tree is packed again.
+	srcMu  sync.Mutex
+	srcGen int
+	arch   *SourceArchive
+}
+
+// SourceArchive is the staged source tree as this node sends it to the others: the archive, its version and its SHA-256 (hex).
+type SourceArchive struct {
+	Data    []byte
+	Version string
+	SHA256  string
+	gen     int
+	stamp   time.Time
 }
 
 func NewUpdater(stateDir string) (*Updater, error) {
@@ -559,6 +575,9 @@ func finishSource(files []SrcFile) ([]SrcFile, error) {
 // ExtractSource validates and stages an uploaded/pulled archive as the source
 // tree, replacing the previous one.  It returns the new VERSION.
 func (u *Updater) ExtractSource(body []byte) (string, error) {
+	u.srcMu.Lock()
+	defer u.srcMu.Unlock()
+	u.srcGen++
 	files, err := parseSourceArchive(body)
 	if err != nil {
 		return "", err
@@ -597,8 +616,40 @@ func (u *Updater) ExtractSource(body []byte) (string, error) {
 	return u.SourceVersion(), nil
 }
 
+// Archive is the staged source tree packed for the other nodes, made once for each version of the tree.  Nodes running different Go
+// releases can pack the same tree into different bytes, so a node that fetches it in pieces takes them only from nodes whose SHA-256
+// is the same.
+func (u *Updater) Archive() (*SourceArchive, error) {
+	u.srcMu.Lock()
+	defer u.srcMu.Unlock()
+	var stamp time.Time
+	if st, err := os.Stat(filepath.Join(u.sourceDir(), "source", "VERSION")); err == nil {
+		stamp = st.ModTime()
+	}
+	if a := u.arch; a != nil && a.gen == u.srcGen && a.stamp.Equal(stamp) && a.Version == u.SourceVersion() {
+		return a, nil
+	}
+	data, ver, err := u.sourceTarballLocked()
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(data)
+	u.arch = &SourceArchive{Data: data, Version: ver, SHA256: hex.EncodeToString(sum[:]), gen: u.srcGen, stamp: stamp}
+	return u.arch, nil
+}
+
+// FetchDir is where pieces of a release being fetched from another node are kept, so a fetch that is cut off goes on from where it
+// stopped.
+func (u *Updater) FetchDir() string { return filepath.Join(u.dir, "fetch") }
+
 // SourceTarball packs the staged source tree (top-level "dnsdir/") for a peer.
 func (u *Updater) SourceTarball() ([]byte, string, error) {
+	u.srcMu.Lock()
+	defer u.srcMu.Unlock()
+	return u.sourceTarballLocked()
+}
+
+func (u *Updater) sourceTarballLocked() ([]byte, string, error) {
 	ver := u.SourceVersion()
 	if ver == "" {
 		return nil, "", errors.New("no source tree staged on this node")
@@ -696,6 +747,8 @@ func (u *Updater) FindGo() (string, error) {
 
 // Build compiles the staged source natively and returns the binary path.
 func (u *Updater) Build(ctx context.Context) (bin, version string, err error) {
+	u.srcMu.Lock() // the tree is not swapped for a newly fetched one while it is built
+	defer u.srcMu.Unlock()
 	version = u.SourceVersion()
 	if version == "" {
 		return "", "", errors.New("no source tree staged on this node")

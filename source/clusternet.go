@@ -25,15 +25,21 @@ func (m *Mgmt) UpdateTick(ctx context.Context) {
 			core.Debugf("update: could not clear queue entry: %v", err)
 		}
 	}
+	// a newer release offered by another node is fetched now, in the background, whether or not this node is to take it: when its turn
+	// comes it is here (srcfetch.go)
+	if m.cl.Enabled() {
+		if _, v, ok := m.cl.BestSourcePeer(cluster.Max2(m.upd.SourceVersion(), run)); ok {
+			m.cl.EnsureFetch(v)
+		}
+	}
 	if m.upd.Busy() || !intent.Wants(self) {
 		return
 	}
 	target := m.upd.SourceVersion()
-	var srcPeer cluster.ClusterPeer
-	havePeer := false
+	havePeer := false // a newer release than the one staged here is offered by another node
 	if m.cl.Enabled() {
-		if p, v, ok := m.cl.BestSourcePeer(cluster.Max2(target, run)); ok {
-			srcPeer, target, havePeer = p, v, true
+		if _, v, ok := m.cl.BestSourcePeer(cluster.Max2(target, run)); ok {
+			target, havePeer = v, true
 		}
 	}
 	if !core.VersionGreater(target, run) {
@@ -55,16 +61,13 @@ func (m *Mgmt) UpdateTick(ctx context.Context) {
 		m.upd.SetWaiting(why)
 		return
 	}
-	m.upd.SetWaiting("")
 	if havePeer {
-		core.Infof("update: pulling source v%s from %s", target, srcPeer.Addr)
-		v, err := m.cl.PullSource(ctx, srcPeer)
-		if err != nil {
-			m.upd.NoteFailure(self, run, target, "pulling source from "+srcPeer.Addr+": "+err.Error())
-			return
-		}
-		m.upd.Record(core.UpdateEvent{Node: self, Kind: "pulled", To: v, Detail: "source from " + srcPeer.Addr})
+		// the release is not here yet: it is being fetched (this is not a failure, and the others do not wait for it)
+		m.cl.EnsureFetch(target)
+		m.upd.SetWaiting("fetching v" + target + " from the other nodes (the Upgrade page shows how far)") // fixed text: it is logged when it changes
+		return
 	}
+	m.upd.SetWaiting("")
 	if _, err := m.upd.Apply(ctx, self, "queued update"); err != nil {
 		core.Debugf("update: %v", err)
 		return

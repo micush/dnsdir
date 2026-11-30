@@ -36,7 +36,9 @@ VIEWS.updates = (() => {
       : act("/api/update/apply", {}, "Build v" + v.source_version + " on this node and restart into it?\n\nThe node is briefly unavailable. If the new version fails to stay up it is rolled back automatically.", "Building v" + v.source_version + " — this node restarts when it is done.") },
       picked.length ? "Update " + picked.length + " selected" : "Update this node now");
     const rows = v.nodes.map((n) => {
-      const state = n.updating || n.restarting ? pill("updating", "warn") : n.failed ? pill("failed v" + n.failed, "bad") : n.behind ? pill("behind", "warn") : pill("ok", "ok");
+      // fetching: the release is coming to that node in the background (it is not a failure: a piece that is cut off is asked for again)
+      const fetching = n.fetching ? h("span", { title: n.fetch_error ? "Trying again: " + n.fetch_error : "Fetching v" + n.fetching + " from the other nodes" }, pill("fetching v" + n.fetching + " " + (n.fetch_pct || 0) + "%", n.fetch_error ? "warn" : "info")) : null;
+      const state = n.updating || n.restarting ? pill("updating", "warn") : fetching ? fetching : n.failed ? pill("failed v" + n.failed, "bad") : n.behind ? pill("behind", "warn") : pill("ok", "ok");
       const cb = h("td", {}, h("input", { type: "checkbox", checked: selected.has(n.addr), disabled: v.intent.auto_all, "aria-label": "Select " + n.addr, onchange: (ev) => { if (ev.target.checked) selected.add(n.addr); else selected.delete(n.addr); VIEWS.updates.poll(); } }));
       return h("tr", { class: n.self ? "local" : "" }, v.clustered ? cb : null,
         h("td", { class: "mono" }, n.addr, n.self ? " ★" : "", soakMark(n.soak_sec)),

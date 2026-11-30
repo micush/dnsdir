@@ -886,6 +886,11 @@ func printUpdate(v core.UpdateView) {
 		switch {
 		case n.Updating:
 			state = "updating"
+		case n.Fetching != "":
+			state = fmt.Sprintf("fetching v%s %d%%", n.Fetching, n.FetchPct)
+			if n.FetchErr != "" {
+				state += " (trying again: " + n.FetchErr + ")"
+			}
 		case n.Failed != "":
 			state = "failed v" + n.Failed
 		case n.Behind:

@@ -36,4 +36,9 @@ type UpdateNode struct {
 	// Restarting: not answering, but it was installing an update when last seen (see PeerView.Restarting)
 	Restarting bool `json:"restarting,omitempty"`
 	Behind     bool `json:"behind"`
+	// Fetching: the release this node is fetching from the others (in pieces, in the background), how far it is, and the last thing that
+	// went wrong (it is tried again); absent when it is not fetching, and from older nodes
+	Fetching string `json:"fetching,omitempty"`
+	FetchPct int    `json:"fetch_pct,omitempty"`
+	FetchErr string `json:"fetch_error,omitempty"`
 }

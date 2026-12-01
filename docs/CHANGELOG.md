@@ -1,5 +1,26 @@
 # Changelog
 
+## [v680] - 2026-12-01 — The cluster no longer splits when the primary's host is renamed
+
+### Fixed
+- **The cluster split when the primary node's host was renamed.** Members are known by name.
+  - The renamed primary moved its own address to the new name. The other nodes learned the new name as a peer, but went on following the old one, which named no member any more.
+  - Every node then logged "reports primary … promote exactly one node to resolve" every 5 seconds. Settings sync on the replicas failed with "the primary … is not a known peer" until a node was promoted by hand.
+  - Now, when a member comes back under a new name with the same node ID and it was the primary, it stays the primary under the new name.
+  - A replica that is already stuck repairs itself on the next sync, with no promotion needed. This happens only when the address it follows names no member, and a member at the same epoch says it is itself the primary. A real split between two members is still left to the operator.
+  - Seen on InsightDirector (indir v39) after mondir1 and mondir2 were renamed indir1 and indir2. The cluster code is the same here.
+
+### Verified
+- `TestRenamedPrimaryIsFollowed` covers:
+  - The rename carries the primary along.
+  - A stuck replica follows the member that claims to be primary.
+  - A claim is not followed if it comes from another epoch or from a node that is not a member.
+  - A real conflict between two members is not touched.
+- `gofmt`, `go build`, `go vet ./...`, `go test -race ./...`, and `node --check` of every script.
+
+### Not verified
+- On a renamed cluster of this product: the test reproduces the state found on the indir cluster.
+
 ## [v679] - 2026-11-30 — The other nodes no longer show as down right after an update
 
 ### Changed

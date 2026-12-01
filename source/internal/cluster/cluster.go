@@ -288,6 +288,32 @@ func (n *ClusterNode) Promote() ClusterSnapshot {
 	return n.snapshotLocked()
 }
 
+// FollowRenamedPrimary repairs a replica whose primary address names no member any more (the primary's host was
+// renamed and the replica learned the new name before this fix carried the primary along): when the member at addr
+// says that it is itself the primary at this node's epoch, the replica follows it. It reports whether it did.
+func (n *ClusterNode) FollowRenamedPrimary(epoch uint64, addr string) bool {
+	n.Mu.Lock()
+	defer n.Mu.Unlock()
+	if epoch != n.St.Epoch || n.St.Role != RoleReplica || addr == "" || addr == n.St.PrimaryAddr || n.St.PrimaryAddr == n.St.SelfAddr {
+		return false
+	}
+	known := false
+	for _, q := range n.St.Peers {
+		if q.Addr == n.St.PrimaryAddr {
+			return false
+		}
+		if q.Addr == addr {
+			known = true
+		}
+	}
+	if !known {
+		return false
+	}
+	n.St.PrimaryAddr = addr
+	n.saveLocked()
+	return true
+}
+
 // AdoptAnnounce applies a claim "primaryAddr is primary at epoch".
 func (n *ClusterNode) AdoptAnnounce(epoch uint64, primaryAddr string) (ClusterSnapshot, error) {
 	n.Mu.Lock()
@@ -334,6 +360,10 @@ func (n *ClusterNode) AddPeer(p ClusterPeer) bool {
 		if q.NodeID == p.NodeID && p.NodeID != "" || q.Addr == p.Addr {
 			if peerEqual(q, p) {
 				return false
+			}
+			// the same node under a new name (its host was renamed): the primary it was stays the primary it is
+			if q.Addr != p.Addr && q.Addr == n.St.PrimaryAddr && q.NodeID == p.NodeID && p.NodeID != "" {
+				n.St.PrimaryAddr = p.Addr
 			}
 			n.St.Peers[i] = p
 			n.saveLocked()

@@ -1425,6 +1425,8 @@ func (c *Cluster) SyncOnce(ctx context.Context) error {
 			if s, err := c.Node.AdoptAnnounce(m.Epoch, m.PrimaryAddr); err == nil {
 				core.Infof("cluster: learned from %s that %s is primary at epoch %d (this node is now %s)", addr, s.PrimaryAddr, s.Epoch, s.Role)
 			}
+		} else if m.PrimaryAddr == addr && c.Node.FollowRenamedPrimary(m.Epoch, addr) {
+			core.Warnf("cluster: the primary is now known as %s (its old name is not a member any more); following it", addr)
 		} else if m.Epoch == c.Node.Snapshot().Epoch && m.PrimaryAddr != c.Node.Snapshot().PrimaryAddr && m.PrimaryAddr != "" {
 			c.setConflict(fmt.Sprintf("%s reports primary %s at epoch %d, this node follows %s — promote exactly one node to resolve", addr, m.PrimaryAddr, m.Epoch, c.Node.Snapshot().PrimaryAddr))
 		}

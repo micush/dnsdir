@@ -39,9 +39,15 @@ VIEWS.anycastop = (() => {
         if (!n.disabled && !confirm("Disable neighbor " + n.peer + "?\n\nThe session is shut down and nothing is announced to it. The neighbor is kept.")) return;
         call("/api/bgp/operate", { peer: n.peer, enabled: !!n.disabled });
       }]]) }, h("td", { class: "mono" }, n.peer), h("td", {}, String(n.remote_as)), h("td", {}, n.description || ""), h("td", {}, stateOf(n)));
-    box.append(section("BGP",
-      kv([["Local AS", String(c.asn)], ["State", c.disabled ? pill("disabled", "") : pill("enabled", "ok")]]),
-      h("div", { class: "toolbar" }, toggleBGP)));
+    const nb = c.neighbors.filter((n) => !n.disabled), est = nb.filter((n) => (live.get(n.peer) || {}).state === "Established").length;
+    box.append(KIT.top(
+      KIT.hero({ score: c.disabled ? 0 : nb.length ? est / nb.length : 1, tone: c.disabled ? "idle" : !nb.length ? "idle" : est === nb.length ? "ok" : est ? "warn" : "bad", text: c.disabled ? "OFF" : est + "/" + nb.length, cap: c.disabled ? "disabled" : "established",
+        head: c.disabled ? "BGP is disabled on this node" : "BGP is enabled", sub: "AS " + c.asn + " · " + c.neighbors.length + " neighbor" + (c.neighbors.length === 1 ? "" : "s"), kids: [toggleBGP] }),
+      KIT.tiles([
+        { tone: "t1", icon: "route", label: "Local AS", value: String(c.asn), sub: c.router_id ? "router id " + c.router_id : "" },
+        { tone: c.disabled ? "" : "ok", icon: c.disabled ? "bad" : "ok", label: "State", value: c.disabled ? "Disabled" : "Enabled", sub: c.disabled ? "no sessions, nothing announced" : "sessions are brought up" },
+        { tone: "t3", icon: "nodes", label: "Neighbors", value: nb.length + "/" + c.neighbors.length, sub: "enabled" },
+        { tone: est === nb.length && nb.length ? "ok" : "warn", icon: "up", label: "Established", value: String(est), sub: "sessions up now" }])));
     box.append(section("Neighbors", h("div", { class: "scroll" }, h("table", {},
       h("thead", {}, h("tr", {}, ["Neighbor", "AS", "Description", "BGP"].map((t) => h("th", {}, t)))),
       h("tbody", {}, c.neighbors.length ? c.neighbors.map(row) : h("tr", {}, h("td", { colspan: 5, class: "empty" }, "No neighbors yet: add one under Configure → Anycast → BGP.")))))));
@@ -61,9 +67,15 @@ VIEWS.anycastop = (() => {
         if (!f.disabled && !confirm("Disable OSPF on " + f.name + "?\n\nNo hellos are sent and its neighbors go down. The interface is kept.")) return;
         call("/api/ospf/operate", { interface: f.name, enabled: !!f.disabled });
       }]]) }, h("td", { class: "mono" }, f.name), h("td", {}, f.area), h("td", {}, f.network || "default"), h("td", {}, stateOf(f)));
-    box.append(section("OSPF",
-      kv([["Router ID", oc.router_id], ["State", oc.disabled ? pill("disabled", "") : pill("enabled", "ok")]]),
-      h("div", { class: "toolbar" }, toggleOSPF)));
+    const ifs = oc.interfaces.filter((f) => !f.disabled), nFull = ifs.filter(full).length;
+    box.append(KIT.top(
+      KIT.hero({ score: oc.disabled ? 0 : ifs.length ? nFull / ifs.length : 1, tone: oc.disabled ? "idle" : !ifs.length ? "idle" : nFull === ifs.length ? "ok" : nFull ? "warn" : "bad", text: oc.disabled ? "OFF" : nFull + "/" + ifs.length, cap: oc.disabled ? "disabled" : "full",
+        head: oc.disabled ? "OSPF is disabled on this node" : "OSPF is enabled", sub: "router id " + oc.router_id + " · " + oc.interfaces.length + " interface" + (oc.interfaces.length === 1 ? "" : "s"), kids: [toggleOSPF] }),
+      KIT.tiles([
+        { tone: "t1", icon: "route", label: "Router ID", value: h("span", { class: "dash-tile-small" }, oc.router_id || "–"), sub: "" },
+        { tone: oc.disabled ? "" : "ok", icon: oc.disabled ? "bad" : "ok", label: "State", value: oc.disabled ? "Disabled" : "Enabled", sub: oc.disabled ? "ospfd and ospf6d stopped" : "neighbors are brought up" },
+        { tone: "t3", icon: "nodes", label: "Interfaces", value: ifs.length + "/" + oc.interfaces.length, sub: "enabled" },
+        { tone: nFull === ifs.length && ifs.length ? "ok" : "warn", icon: "up", label: "Full", value: String(nFull), sub: "interfaces with a full neighbor" }])));
     box.append(section("Interfaces", h("div", { class: "scroll" }, h("table", {},
       h("thead", {}, h("tr", {}, ["Interface", "Area", "Link type", "OSPF"].map((t) => h("th", {}, t)))),
       h("tbody", {}, oc.interfaces.map(row))))));

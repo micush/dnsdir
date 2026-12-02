@@ -90,6 +90,19 @@ VIEWS.alerts = (() => {
       closedBox.addEventListener("change", () => { showClosed = closedBox.checked; draw(v); });
       const crit = open.filter((a) => a.severity === "critical" && !a.silenced_until && !a.acked).length;
       const heads = [...(v.cluster ? ["Node"] : []), "Severity", "Alert", "What is wrong", "Since", "State", ""];
+      // the top: how it stands (the ring) and what is open, by kind, as tiles
+      const live = open.filter((x) => !x.silenced_until), need = live.filter((x) => !x.acked);
+      const nCrit = need.filter((x) => x.severity === "critical").length, nWarn = need.filter((x) => x.severity === "warning").length;
+      const tone = nCrit ? "bad" : nWarn ? "warn" : "ok";
+      box.append(KIT.top(
+        KIT.hero({ score: Math.max(.12, 1 - nCrit * .34 - nWarn * .12), tone, text: String(need.length), cap: "need attention",
+          head: need.length ? need.length + (need.length === 1 ? " alert needs" : " alerts need") + " attention" : "Nothing needs attention",
+          sub: v.node + " · " + open.length + " open, " + open.filter((x) => x.acked).length + " acknowledged, " + open.filter((x) => x.silenced_until).length + " silenced" }),
+        KIT.tiles([
+          { tone: "bad", icon: "bad", label: "Critical", value: nCrit, sub: nCrit ? "not acknowledged" : "none open" },
+          { tone: "warn", icon: "warn", label: "Warnings", value: nWarn, sub: nWarn ? "not acknowledged" : "none open" },
+          { tone: "t1", icon: "ok", label: "Acknowledged", value: open.filter((x) => x.acked).length, sub: "someone is on it" },
+          { tone: "t7", icon: "clock", label: "Silenced", value: open.filter((x) => x.silenced_until).length + " / " + v.silences.length, sub: "alerts / silence rules" }])));
       box.append(section("Alerts of " + v.node,
         h("div", { class: "toolbar" }, h("label", { class: "nt-opt" }, closedBox, " Show closed"),
           h("span", { class: "muted small" }, open.length ? open.length + " open" + (crit ? ", " + crit + " critical" : "") : "Nothing is open."),

@@ -11,6 +11,7 @@ VIEWS.nodes = (() => {
       const out = h("div", {});
       if (c && c.data) {
         const v = c.data;
+        out.append(KIT.clusterTop(v));
         out.append(h("div", { class: "card" },
           h("header", {}, h("h2", {}, tc("Cluster members")),
             v.conflict ? pill("conflict", "bad") : null),

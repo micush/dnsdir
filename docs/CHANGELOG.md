@@ -1,5 +1,23 @@
 # Changelog
 
+## [v682] - 2026-12-01 — The certificate pages get the dashboard look
+
+Certificate (GUI) and DNS Certificate now open with a days-left ring and tiles for trust, subject, names and source, as in cfgdir and logdir. They share one view in `core.js`, so both changed. No daemon behaviour changed.
+
+Verified: `node --check core.js`; both pages rendered in headless Chrome against stub data (the DNS one in the "same as the GUI" state).
+
+Not verified: a certificate in the expired, expiring or error state; a live node.
+
+## [v681] - 2026-12-02 — The dashboard look on every page
+
+The web UI now looks like the indir dashboard on every page: a hero ring and tiles on Alerts, Capture, Cluster, DNS, Gateways, Log, Nodes, Scheduler, Updates, Users and the Anycast pages, with the shared page kit (`app/kit.js`) and the Dashboard styles. No daemon behaviour changed.
+
+Verified: every `app/*.js` passes `node --check`; Alerts, Cluster, Scheduler, Users, Log and DNS pages rendered in headless Chrome against stub data; gofmt, go vet and go test pass; builds for amd64, arm64, arm, 386 and riscv64.
+
+Not verified: Capture, Statistics and ACME pages were not screenshotted (Statistics and ACME keep their existing look); behaviour in a real browser against a live node; the ring sweep on a live poll.
+
+Not ported (indir-only): the topology Recheck item and the combined filter/search box.
+
 ## [v680] - 2026-12-01 — The cluster no longer splits when the primary's host is renamed
 
 ### Fixed

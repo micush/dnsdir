@@ -24,10 +24,11 @@ VIEWS.updates = (() => {
   function build(v) {
     if (!v.toolchain) dyn.append(h("div", { class: "notice bad", role: "alert" }, "No Go toolchain (≥ 1.24) was found on this node, so it cannot build updates itself. Re-run install.sh, which keeps one under /usr/local/share/dnsdir/go."));
     const newer = v.source_version && Number(v.source_version) > Number(v.running);
-    fill(stats, 
-      stat("Running", "v" + v.running), stat("Staged source", v.source_version ? "v" + v.source_version : "none"),
-      stat("Auto-update", v.intent.auto_all ? "ON" : "off"),
-      stat("This node", v.busy ? (v.phase || "working…") : newer ? "update available" : "up to date", true));
+    fill(stats, KIT.tiles([
+      { tone: newer ? "warn" : "ok", icon: "up", label: "Running", value: "v" + v.running, sub: newer ? "v" + v.source_version + " is staged" : "the newest staged" },
+      { tone: "t3", icon: "box", label: "Staged source", value: v.source_version ? "v" + v.source_version : "none", sub: "built on this node" },
+      { tone: v.intent.auto_all ? "ok" : "t7", icon: "gear", label: "Auto-update", value: v.intent.auto_all ? "ON" : "off", sub: v.intent.auto_all ? "nodes update themselves" : "updates are started by hand" },
+      { tone: v.busy ? "warn" : newer ? "warn" : "ok", icon: v.busy ? "clock" : newer ? "up" : "ok", label: "This node", value: h("span", { class: "dash-tile-small" }, v.busy ? (v.phase || "working…") : newer ? "update available" : "up to date"), sub: v.toolchain ? "can build updates" : "no Go toolchain" }]));
     const addrs = new Set(v.nodes.map((n) => n.addr));
     for (const a of [...selected]) if (!addrs.has(a)) selected.delete(a);
     const picked = v.clustered ? [...selected] : [];
@@ -70,7 +71,7 @@ VIEWS.updates = (() => {
     mount(main) {
       status = h("div", { "aria-live": "polite" });
       dyn = h("div", {});
-      stats = h("div", { class: "stats" });
+      stats = h("div", {});
       const file = h("input", { type: "file", accept: ".tgz,.tar.gz,.zip,application/gzip,application/zip", "aria-label": "Release archive", disabled: true });
       const note = h("span", { class: "muted small", role: "status", "aria-live": "polite" });
       const online = h("input", { type: "checkbox", checked: true, "aria-label": "Fetch from online", title: "Download the newest release from GitHub instead of using a file", onchange: () => { file.disabled = online.checked; note.textContent = ""; } });

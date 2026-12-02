@@ -3,16 +3,28 @@
 
 // ── Node, Operate  (CLI: --assert-agc, --node-pause/-resume/-status, --power) ──
 VIEWS.node = (() => {
-  let status, pending, act, whenSel, mins, clock, takeBtn, npBtn, npPaused = false;
+  let status, topBox, topSig = "", powerNow = null, pending, act, whenSel, mins, clock, takeBtn, npBtn, npPaused = false;
   const radio = (name, value, label, checked, ...extra) => {
     const r = h("input", { type: "radio", name, value, checked: !!checked });
     return h("label", { class: "opt" }, r, " ", label, ...extra);
   };
   const val = (name) => { const r = document.querySelector('input[name="' + name + '"]:checked'); return r ? r.value : ""; };
 
+  // the top: is this node serving (the ring and the button that pauses it), and what is scheduled for the host
   const showNodePause = () => {
     npBtn.textContent = npPaused ? "Resume this node" : "Pause this node";
     npBtn.className = npPaused ? "btn primary" : "btn danger";
+    const p = powerNow;
+    // drawn again only when something changed: a new hero would replay the ring's sweep on every poll
+    const sig = JSON.stringify([npPaused, p && p.scheduled, p && p.action, p && p.at]);
+    if (sig === topSig) return;
+    topSig = sig;
+    clear(topBox).append(KIT.top(
+      KIT.hero({ score: npPaused ? 0 : 1, tone: npPaused ? "warn" : "ok", text: npPaused ? "PAUSED" : "ON", cap: npPaused ? "not serving" : "serving", head: npPaused ? "This node is paused" : "This node is serving",
+        sub: npPaused ? "its gateways are served by the other nodes" : "its gateways answer for their addresses", kids: [npBtn] }),
+      KIT.tiles([
+        { tone: npPaused ? "warn" : "ok", icon: npPaused ? "warn" : "ok", label: "Node", value: npPaused ? "Paused" : "Serving", sub: npPaused ? "resume it when you are done" : "no maintenance" },
+        { tone: p && p.scheduled ? "warn" : "t1", icon: "clock", label: "Host", value: p && p.scheduled ? p.action : "No change", sub: p && p.scheduled ? "at " + when(p.at) : "no restart or shutdown scheduled" }])));
   };
   async function takeOver() {
     if (!confirm("Make this node the gateway controller for all groups?\n\nThe node that currently answers for the shared address is asked to step down once this node has taken the role.")) return;
@@ -73,9 +85,9 @@ VIEWS.node = (() => {
       clock = h("input", { type: "time", "aria-label": "Time of day", onfocus: () => { document.querySelector('input[name="power-when"][value="at"]').checked = true; } });
       takeBtn = h("button", { class: "btn warn", type: "button", onclick: takeOver }, "Make this node the gateway controller");
       npBtn = h("button", { class: "btn", type: "button", onclick: toggleNodePause }, "…");
-      main.append(status,
+      topBox = h("div", {}); topSig = "";
+      main.append(status, topBox,
         section("Gateway controller", h("div", { class: "toolbar" }, takeBtn)),
-        section("Maintenance", h("div", { class: "toolbar" }, npBtn)),
         section("Host",
           h("fieldset", { class: "radios" }, h("legend", {}, "Action"),
             radio("power-act", "restart", "Restart host", true), radio("power-act", "shutdown", "Shut down host", false)),
@@ -90,6 +102,7 @@ VIEWS.node = (() => {
     async poll() {
       try { const np = (await api("GET", "/api/nodepause")).data; npPaused = !!np.paused; showNodePause(); if (np.auto) say(status, "bad", "This node paused itself: " + np.auto + ". It starts again by itself to check, or press Resume to try at once."); } catch (_) { /* keep the last state */ }
       const p = (await api("GET", "/api/power")).data;
+      powerNow = p; showNodePause();
       clear(pending);
       if (p.scheduled) {
         pending.append(h("div", { class: "muted" },

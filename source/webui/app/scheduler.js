@@ -176,6 +176,18 @@ VIEWS.scheduler = (() => {
         h("td", {}, where(v)), h("td", {}, v.describe),
         h("td", {}, v.disabled ? pill("disabled", "") : !v.applies ? h("span", { class: "muted" }, "not for this node") : v.running ? pill("running", "info") : v.queued ? pill("waiting for another task", "warn") : v.next_run ? h("span", { title: "scheduled for " + when(v.next) }, when(v.next_run)) : "–"),
         h("td", {}, lastCell(v)));
+      // the top: how the runs went (the ring), and what is scheduled
+      const hist = st.history.slice(0, 60), okN = hist.filter((r) => r.status === "ok").length, failed = hist.filter((r) => r.status === "failed").length;
+      const dayAgo = Math.floor(Date.now() / 1000) - 86400, failed24 = hist.filter((r) => r.status === "failed" && r.start >= dayAgo).length;
+      const live = st.tasks.filter((v) => !v.disabled), nexts = live.filter((v) => v.next_run && v.applies).sort((a, b) => a.next_run - b.next_run), running = st.tasks.filter((v) => v.running).length;
+      box.append(KIT.top(
+        KIT.hero({ score: hist.length ? okN / hist.length : 1, tone: !hist.length ? "idle" : failed ? (failed * 4 > hist.length ? "bad" : "warn") : "ok", text: hist.length ? Math.round((okN * 100) / hist.length) + "%" : "–", cap: "succeeded",
+          head: !hist.length ? "Nothing has run yet" : failed ? failed + " of the last " + hist.length + " runs failed" : "The last " + hist.length + " runs succeeded", sub: "on this node" }),
+        KIT.tiles([
+          { tone: "t1", icon: "list", label: "Tasks", value: live.length + "/" + st.tasks.length, sub: "enabled" },
+          { tone: "t3", icon: "clock", label: "Next run", value: h("span", { class: "dash-tile-small" }, nexts.length ? when(nexts[0].next_run) : "–"), sub: nexts.length ? nexts[0].name : "nothing scheduled here" },
+          { tone: running ? "warn" : "t7", icon: "flow", label: "Running", value: String(running), sub: running ? "right now" : "nothing at the moment" },
+          { tone: failed24 ? "bad" : "ok", icon: failed24 ? "bad" : "ok", label: "Failed", value: String(failed24), sub: "in the last 24 hours" }])));
       box.append(section("Scheduled tasks",
         h("div", { class: "toolbar" }, h("button", { class: "btn primary", type: "button", onclick: () => editor(null, tasks) }, "New task")),
         h("div", { class: "scroll", oncontextmenu: emptyMenu }, h("table", { class: "sched" },

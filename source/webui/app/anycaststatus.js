@@ -18,6 +18,14 @@ VIEWS.anycaststatus = (() => {
       try { fn(tmp, st, os); } finally { morph(real, tmp); }
     }
   }
+  // the top of both panes: the sessions as a ring, FRR and the last apply as tiles, the pane's own two tiles, and the addresses announced
+  function top(box, st, hero, own) {
+    const ann = st.addresses.filter((a) => a.up).length;
+    box.append(KIT.top(KIT.hero(hero), KIT.tiles([...own,
+      { tone: !st.installed || !st.running ? "bad" : "ok", icon: !st.installed || !st.running ? "bad" : "ok", label: "FRR", value: !st.installed ? "Missing" : st.running ? "Running" : "Stopped", sub: !st.installed ? "not installed" : st.running ? "answering" : "not answering" },
+      { tone: st.applied && st.applied.ok ? "ok" : "bad", icon: st.applied && st.applied.ok ? "ok" : "bad", label: "Last apply", value: st.applied && st.applied.ok ? "OK" : "Failed", sub: st.applied && !st.applied.ok ? st.applied.detail || "" : "configuration is in place" },
+      { tone: "t7", icon: "globe", label: "Anycast", value: ann + "/" + st.addresses.length, sub: "addresses announced" }])));
+  }
   function addresses(box, st) {
     box.append(section("Anycast addresses", h("div", { class: "scroll" }, h("table", {},
       h("thead", {}, h("tr", {}, ["Address", "State", "Why"].map((t) => h("th", {}, t)))),
@@ -33,13 +41,15 @@ VIEWS.anycaststatus = (() => {
     if (st.blocked) { box.append(section("BGP", h("div", { class: "muted" }, BOTH_BLOCKED))); return; }
     if (!c.asn) { box.append(section("BGP", h("div", { class: "muted" }, "BGP is off on this node."))); return; }
     if (c.disabled) { box.append(section("BGP", h("div", { class: "muted" }, "BGP is disabled on this node (AS " + c.asn + ")."))); return; }
-    box.append(section("Status", kv([
-      ["Local AS", String(c.asn) + (c.router_id ? " · router id " + c.router_id : "")],
-      ["FRR", st.installed ? pill("installed", "ok") : pill("not installed", "bad")],
-      st.installed ? ["bgpd", st.running ? pill("answering", "ok") : pill("not answering", "bad")] : null,
-      applied(st.applied),
-    ]), ...(st.notes || []).map((n) => h("div", { class: "muted" }, n))));
     const live = new Map(st.peers.map((p) => [p.peer, p]));
+    const nb = c.neighbors.filter((n) => !n.disabled), est = nb.filter((n) => (live.get(n.peer) || {}).state === "Established").length, bfdUp = nb.filter((n) => (live.get(n.peer) || {}).bfd === "up").length;
+    top(box, st, { score: nb.length ? est / nb.length : 1, tone: !nb.length ? "idle" : est === nb.length ? "ok" : est ? "warn" : "bad", text: est + "/" + nb.length, cap: "established",
+      head: !nb.length ? "No neighbors yet" : est === nb.length ? "All " + nb.length + (nb.length === 1 ? " BGP session is" : " BGP sessions are") + " established" : (nb.length - est) + " of " + nb.length + " BGP sessions are not established",
+      sub: "AS " + c.asn + (c.router_id ? " · router id " + c.router_id : "") }, [
+      { tone: "t1", icon: "route", label: "Local AS", value: String(c.asn), sub: c.router_id ? "router id " + c.router_id : "" },
+      { tone: "t3", icon: "up", label: "BFD up", value: bfdUp + "/" + nb.length, sub: "sessions with BFD" },
+      { tone: "t7", icon: "flow", label: "Prefixes sent", value: String(st.peers.reduce((a, p) => a + (p.state === "Established" ? Number(p.sent) || 0 : 0), 0)), sub: "to established neighbors" }]);
+    for (const n of st.notes || []) box.append(h("div", { class: "muted kit-note" }, n));
     const row = (n) => {
       const p = live.get(n.peer);
       return h("tr", {}, h("td", { class: "mono" }, n.peer), h("td", {}, String(n.remote_as)), h("td", {}, n.description || ""),
@@ -58,12 +68,14 @@ VIEWS.anycaststatus = (() => {
     if (os.blocked) { box.append(section("OSPF", h("div", { class: "muted" }, BOTH_BLOCKED))); return; }
     if (!oc.interfaces.length) { box.append(section("OSPF", h("div", { class: "muted" }, "OSPF is off on this node."))); return; }
     if (oc.disabled) { box.append(section("OSPF", h("div", { class: "muted" }, "OSPF is disabled on this node."))); return; }
-    box.append(section("Status", kv([
-      ["Router ID", oc.router_id],
-      ["FRR", os.installed ? pill("installed", "ok") : pill("not installed", "bad")],
-      os.installed ? ["ospfd / ospf6d", os.running ? pill("answering", "ok") : pill("not answering", "bad")] : null,
-      applied(os.applied),
-    ]), ...(os.notes || []).filter((n) => !/^Nothing is announced/.test(n)).map((n) => h("div", { class: "muted" }, n))));
+    const full = os.peers.filter((p) => p.state === "Full").length, want = oc.interfaces.filter((f) => !f.disabled).length;
+    top(box, os, { score: want ? Math.min(1, full / want) : 1, tone: !want ? "idle" : full >= want ? "ok" : full ? "warn" : "bad", text: full + "/" + want, cap: "full",
+      head: !want ? "No OSPF interfaces" : full >= want ? "Every OSPF interface has a full neighbor" : (want - Math.min(want, full)) + " of " + want + " OSPF interfaces lack a full neighbor",
+      sub: "router id " + oc.router_id }, [
+      { tone: "t1", icon: "route", label: "Router ID", value: h("span", { class: "dash-tile-small" }, oc.router_id || "–"), sub: oc.interfaces.length + " interface" + (oc.interfaces.length === 1 ? "" : "s") },
+      { tone: "t3", icon: "up", label: "Neighbors", value: String(os.peers.length), sub: os.peers.filter((p) => p.bfd === "up").length + " with BFD up" },
+      { tone: "t7", icon: "flow", label: "Areas", value: String(new Set(oc.interfaces.map((f) => f.area)).size), sub: "in use" }]);
+    for (const n of (os.notes || []).filter((n) => !/^Nothing is announced/.test(n))) box.append(h("div", { class: "muted kit-note" }, n));
     const rows = [];
     for (const f of oc.interfaces) {
       const ps = os.peers.filter((p) => p.interface === f.name);

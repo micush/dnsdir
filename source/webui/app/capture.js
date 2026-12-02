@@ -7,7 +7,7 @@
 // A gateway: the same on the nodes that serve it, on its interface, only the packets to and from its addresses.
 VIEWS.capture = (() => {
   let keptFilter = "";   // the filter text survives a change of node (the page is built again for each)
-  let status, iface, filter, info, box, startBtn, dlBtn, ifs = null, cursor = 0, shown = 0, last = null, running = false;
+  let status, capTiles, iface, filter, info, box, startBtn, dlBtn, ifs = null, cursor = 0, shown = 0, last = null, running = false;
   let job = null, jobBox, durSel, goBtn, dlJob;
   const ROWS = 1500;
   const cluster = many;
@@ -54,6 +54,11 @@ VIEWS.capture = (() => {
       (st.running ? "Capturing on " : "Stopped on ") + st.iface + (st.filter ? " · filter: " + st.filter : "") + " · " + st.count + " packet" + (st.count === 1 ? "" : "s") + " kept" +
       (st.seen > st.matched ? " (" + st.seen + " seen, the filter turned away " + (st.seen - st.matched) + ")" : "") +
       " · " + sizeText(st.bytes) + " in the buffer, the newest 5000 or 32 MB");
+    clear(capTiles).append(KIT.tiles([
+      { tone: st.running ? "ok" : "t1", icon: st.running ? "flow" : "clock", label: "Capture", value: st.running ? "Running" : st.iface ? "Stopped" : "Idle", sub: st.iface ? st.iface + (st.filter ? " · " + st.filter : "") : "choose an interface and press Start" },
+      { tone: "t3", icon: "list", label: "Packets kept", value: Number(st.count || 0).toLocaleString(), sub: "the newest 5000 or 32 MB" },
+      { tone: "t7", icon: "box", label: "In the buffer", value: sizeText(st.bytes || 0), sub: "downloadable as .tgz" },
+      { tone: st.seen > st.matched ? "warn" : "t5", icon: "shield", label: "Seen", value: Number(st.seen || 0).toLocaleString(), sub: st.seen > st.matched ? "the filter turned away " + (st.seen - st.matched) : "none turned away" }]));
     setButtons();
   }
   async function start() {
@@ -129,9 +134,9 @@ VIEWS.capture = (() => {
       }
       startBtn = h("button", { class: "btn primary", type: "button", onclick: () => (running ? stop() : start()) }, "Start");
       dlBtn = h("button", { class: "btn", type: "button", disabled: true, onclick: () => apiDownload("/api/capture/download", "dnsdir-capture.tgz").catch(fail(status)) }, "Download .tgz");
-      info = h("div", { class: "hint nomargin" });
+      info = h("div", { class: "hint nomargin" }); capTiles = h("div", {});
       box = h("div", { class: "logbox capbox", tabindex: "0", role: "log", "aria-label": "Captured packets" });
-      main.append(status, section("Packet capture",
+      main.append(status, capTiles, section("Packet capture",
         h("div", { class: "toolbar tight logbar" }, iface, filter, startBtn,
           h("button", { class: "btn", type: "button", onclick: clearAll }, "Clear"), dlBtn),
         box, info));

@@ -3,7 +3,8 @@
 
 // ── History  (CLI: --versions, --version-show/-diff/-snapshot/-restore/-export, --config-import) ──
 VIEWS.history = (() => {
-  let tbody, panel, status, picked = [], list = [], sel = null, actBtns = [];
+  let tbody, tilesBox, panel, status, picked = [], list = [], sel = null, actBtns = [];
+  const agoText = (u) => { if (!u) return "never"; const s = Math.max(0, Math.floor(Date.now() / 1000 - u)); return s < 90 ? s + " s ago" : s < 5400 ? Math.round(s / 60) + " min ago" : s < 172800 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " d ago"; };
   const actor = (v) => v.actor + (v.manual ? " · manual" : "");
 
   // The actions work on the highlighted row, so the table has no buttons of its own.
@@ -53,6 +54,12 @@ VIEWS.history = (() => {
     list = (await api("GET", "/api/versions")).data;
     picked = picked.filter((id) => list.some((v) => v.id === id));
     if (sel !== null && !list.some((v) => v.id === sel)) sel = null;
+    const ago = (t) => agoText(Date.parse(t) / 1000), manual = list.filter((v) => v.manual).length, actors = new Set(list.map((v) => v.actor)).size;
+    clear(tilesBox).append(KIT.tiles(list.length ? [
+      { tone: "t1", icon: "box", label: "Versions", value: String(list.length), sub: "kept of the configuration" },
+      { tone: "t3", icon: "clock", label: "Latest", value: h("span", { class: "dash-tile-small" }, ago(list[0].at)), sub: actor(list[0]) },
+      { tone: "t7", icon: "user", label: "Changed by", value: String(actors), sub: actors === 1 ? "one actor" : "different actors" },
+      { tone: "t5", icon: "gear", label: "By hand", value: String(manual), sub: "saved or uploaded manually" }] : []));
     clear(tbody);
     if (!list.length) { tbody.append(h("tr", {}, h("td", { colspan: 4, class: "empty" }, "Nothing recorded yet. A version is saved every time the configuration changes."))); select(null); return; }
     list.forEach((v, i) => {
@@ -75,7 +82,7 @@ VIEWS.history = (() => {
   return {
     mount(main) {
       status = h("div", { "aria-live": "polite" });
-      panel = h("div", {});
+      panel = h("div", {}); tilesBox = h("div", {});
       tbody = h("tbody", {});
       const file = h("input", { type: "file", accept: ".json,application/json", class: "hidden", "aria-label": "Configuration file" });
       file.addEventListener("change", async () => {
@@ -103,7 +110,7 @@ VIEWS.history = (() => {
       sel = null;
       main.append(
         file,
-        status,
+        status, tilesBox,
         // the buttons belong to the list: they act on the highlighted version
         h("div", { class: "card" },
           h("header", { class: "bar", role: "group", "aria-label": "Versions" }, ...actBtns),

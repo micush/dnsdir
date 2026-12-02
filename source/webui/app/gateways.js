@@ -49,6 +49,20 @@ VIEWS.gateways = (() => {
         morph(body, out);
         return;
       }
+      // the top: how many members of every group are forwarding and answering, then the numbers that tell the groups apart
+      const mem = r.data.flatMap((g) => g.members), good = (m) => (m.state === "active" || m.state === "forward") && m.service_up !== false;
+      const nGood = mem.filter(good).length, expired = mem.filter((m) => m.state === "expired").length, silent = mem.filter((m) => m.service_up === false).length;
+      const gaps = mem.filter((m) => !m.local && m.hello_avg_ms).map((m) => m.hello_avg_ms), agcs = r.data.filter((g) => g.agc).length;
+      const tone = !mem.length ? "idle" : nGood === mem.length ? "ok" : nGood ? "warn" : "bad";
+      out.append(KIT.top(
+        KIT.hero({ score: mem.length ? nGood / mem.length : 1, tone, text: nGood + "/" + mem.length, cap: "forwarding",
+          head: nGood === mem.length ? "All " + r.data.length + (r.data.length === 1 ? " gateway is" : " gateways are") + " healthy" : (mem.length - nGood) + " of " + mem.length + " members need attention",
+          sub: r.data.length + (r.data.length === 1 ? " group" : " groups") + " · " + agcs + " with an AGC" }),
+        KIT.tiles([
+          { tone: "t1", icon: "route", label: "Groups", value: r.data.length, sub: r.data.map((g) => g.name || "Group " + g.group_id).join(", ") },
+          { tone: expired ? "bad" : "ok", icon: expired ? "bad" : "ok", label: "Expired", value: expired, sub: expired ? "members that stopped sending hellos" : "every member is sending hellos" },
+          { tone: silent ? "warn" : "ok", icon: silent ? "warn" : "ok", label: "Service", value: (mem.length - silent) + "/" + mem.length, sub: silent ? silent + " not answering" : "every member answering" },
+          { tone: "t7", icon: "clock", label: "Slowest hello", value: gaps.length ? Math.max(...gaps).toFixed(0) + " ms" : "–", sub: gaps.length ? "average gap, worst member" : "this node only" }])));
       for (const g of r.data) {
         const rows = g.members.map((m) => h("tr", { class: m.local ? "local" : "" },
           h("td", { class: "nname", title: m.name || null }, m.name || "–", m.local ? " ★" : ""),

@@ -18,7 +18,13 @@ VIEWS.dns = (() => {
       const pools = d.pools && d.pools.length ? d.pools : [{ key: 0, groups: [], servers: d.servers, down_percent: d.down_percent, probes: d.probes }];
       const kept = pools.filter((p) => p.cache && p.cache.on);   // the answer caches of this node, all gateways together
       const cacheBytes = kept.reduce((a, p) => a + p.cache.bytes, 0), cacheEntries = kept.reduce((a, p) => a + p.cache.entries, 0);
-      out.append(h("div", { class: "stats" }, stat("Queries", d.queries), stat("Answered", d.answered), stat("SERVFAIL", d.servfail),
+      // the top: how many upstream servers answer (the ring), beside the numbers of this node
+      const srv = pools.flatMap((p) => p.servers.filter((x) => !x.fallback)), upN = srv.filter((x) => x.healthy).length, fbOnly = pools.some((p) => p.using_fallback);
+      const ansPct = Number(d.queries) ? Math.round((100 * Number(d.answered)) / Number(d.queries)) : null;
+      const heroEl = KIT.hero({ score: srv.length ? upN / srv.length : 1, tone: !srv.length ? "idle" : fbOnly || upN === 0 ? "bad" : upN < srv.length ? "warn" : "ok", text: upN + "/" + srv.length, cap: "servers up",
+        head: !srv.length ? "No upstream servers" : fbOnly ? "Every server is down: using the fallback" : upN === srv.length ? "All " + srv.length + (srv.length === 1 ? " server is up" : " servers are up") : (srv.length - upN) + " of " + srv.length + " servers are down",
+        sub: pools.length + (pools.length === 1 ? " pool" : " pools") + (ansPct === null ? "" : " · " + ansPct + "% of queries answered") });
+      out.append(KIT.top(heroEl, h("div", { class: "stats kit-tiles" }, stat("Queries", d.queries), stat("Answered", d.answered), stat("SERVFAIL", d.servfail),
         (() => {
           const tile = stat("Cache", kept.length ? size(cacheBytes) : "off", false, kept.length ? Number(cacheEntries).toLocaleString() + " answers kept" : null);
           if (!kept.length) return tile;
@@ -32,7 +38,7 @@ VIEWS.dns = (() => {
           tile.firstChild.append(b);
           tile.firstChild.classList.add("kb");
           return tile;
-        })()));
+        })())));
       // "group 1 192.168.0.5:53" -> where each gateway answers, shown on its own card
       const addrsOf = {};
       for (const l of d.listeners || []) { const m = /^group (\d+) (.+)$/.exec(l); if (m) (addrsOf[m[1]] = addrsOf[m[1]] || []).push(m[2]); }

@@ -4,7 +4,7 @@
 // ── Users  (CLI: --users, --user-add, --user-passwd, --user-expiry, --user-del) ──
 VIEWS.usersLocal = (() => {
   // Layout: the accounts in a list on the left, the chosen one (or the "new user" / "existing account" form) on the right.
-  let status, listBox, detail, filterIn, users = [], others = [], group = "", readGroup = "", sel = null, mode = "user", otherList = null;
+  let status, tilesBox, listBox, detail, filterIn, users = [], others = [], group = "", readGroup = "", sel = null, mode = "user", otherList = null;
   const dateText = (u) => (u.expires ? new Date(u.expires * 1000).toISOString().slice(0, 10) : "never");
   const toUnix = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? Math.floor(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10), 12) / 1000) : 0);
   const me = () => (state.session && state.session.user) || "";
@@ -123,7 +123,8 @@ VIEWS.usersLocal = (() => {
         h("div", { class: "ufilterbar" }, filterIn),
         listBox,
         h("div", { class: "ufoot" }, h("button", { class: "btn", type: "button", onclick: () => { mode = "existing"; drawList(); drawDetail(); } }, "Add an existing account…")));
-      main.append(status, h("div", { class: "usersplit" }, left, detail));
+      tilesBox = h("div", {});
+      main.append(status, tilesBox, h("div", { class: "usersplit" }, left, detail));
     },
     async poll() {
       const r = (await api("GET", "/api/users")).data;
@@ -131,6 +132,12 @@ VIEWS.usersLocal = (() => {
       others = r.others || [];
       group = r.group;
       readGroup = r.read_group || "";
+      const ro = users.filter((u) => u.read_only).length, exp = users.filter((u) => u.expired).length;
+      clear(tilesBox).append(KIT.tiles([
+        { tone: "t1", icon: "user", label: "Users", value: String(users.length), sub: "in the " + group + " group" },
+        readGroup ? { tone: "t3", icon: "key", label: "Full access", value: String(users.length - ro), sub: "may change things" } : null,
+        readGroup ? { tone: "t7", icon: "shield", label: "Read-only", value: String(ro), sub: "may only look" } : null,
+        { tone: exp ? "bad" : "ok", icon: exp ? "bad" : "ok", label: "Expired", value: String(exp), sub: exp ? "cannot sign in" : "nobody locked out" }]));
       if (otherList) clear(otherList).append(...others.map((n) => h("option", { value: n })));
       if (mode === "user" && !current()) sel = users.length ? users[0].name : null;
       drawList();

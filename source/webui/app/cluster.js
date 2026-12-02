@@ -16,10 +16,7 @@ VIEWS.cluster = (() => {
     if (v.conflict) dyn.append(h("div", { class: "notice bad", role: "alert" }, "Conflict: " + v.conflict));
     for (const w of v.warnings) dyn.append(h("div", { class: "notice bad", role: "alert" }, w));
     if (v.last_sync_error) dyn.append(h("div", { class: "notice bad", role: "alert" }, "Last sync failed: " + v.last_sync_error));
-    const stat = (k, val, small) => h("div", { class: "stat" }, h("div", { class: "k" }, k), h("div", { class: "v" + (small ? " small" : "") }, val));
-    dyn.append(h("div", { class: "stats" },
-      stat("This node", v.self, true), stat("Role", v.role.toUpperCase()), stat("Epoch", v.epoch),
-      stat("Primary", v.primary_addr, true), stat("Shared settings rev.", v.shared_rev)));
+    dyn.append(KIT.clusterTop(v));
     dyn.append(h("div", { class: "card" },
       h("header", {}, h("h2", {}, tc("Members"))),
       membersTable(v, (p) => act("/api/cluster/peers/delete", { addr: p.addr }, "Delete " + p.addr + " from the cluster? Nothing is kept about it. A copy that is still running resets itself to a single-node cluster.", p.addr + " deleted."))));

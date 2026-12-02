@@ -3,7 +3,7 @@
 
 // ── Log, Monitor  (CLI: --log) ───────────────────────────────────────────────
 VIEWS.log = (() => {
-  let status, level, span, count, search, live, info, box, first, timer, tsBtn, tsHold = 0, seq = 0, shown = [];
+  let status, tilesBox, level, span, count, search, live, info, box, first, timer, tsBtn, tsHold = 0, seq = 0, shown = [];
   // the filters survive a change of node (and of page): the view is built again each time, from these
   const kept = { level: "", span: "1h", count: "1000", q: "", live: true };
   const sel = (label, opts, val, onchange) => {
@@ -28,6 +28,12 @@ VIEWS.log = (() => {
   function draw(r) {
     const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40; // at the bottom: follow new lines
     shown = r.lines;
+    const lv = (x) => r.lines.filter((l) => l.level.toLowerCase().startsWith(x)).length;
+    clear(tilesBox).append(KIT.tiles([
+      { tone: "t1", icon: "list", label: "Lines", value: Number(r.matched).toLocaleString(), sub: "of " + Number(r.scanned).toLocaleString() + " on disk" + (r.truncated ? ", newest " + r.lines.length + " shown" : "") },
+      { tone: lv("err") ? "bad" : "ok", icon: lv("err") ? "bad" : "ok", label: "Errors", value: String(lv("err")), sub: "in the lines shown" },
+      { tone: lv("warn") ? "warn" : "ok", icon: lv("warn") ? "warn" : "ok", label: "Warnings", value: String(lv("warn")), sub: "in the lines shown" },
+      { tone: "t7", icon: "clock", label: "Reaches back", value: h("span", { class: "dash-tile-small" }, r.oldest ? when(r.oldest) : "–"), sub: "oldest line on disk" }]));
     clear(box);
     if (!r.lines.length) box.append(h("div", { class: "empty" }, r.scanned ? "No log line matches these filters." : "The log is empty."));
     box.classList.toggle("nodes", !!r.many);
@@ -87,7 +93,7 @@ VIEWS.log = (() => {
   return {
     mount(main) {
       first = true;
-      status = h("div", { "aria-live": "polite" });
+      status = h("div", { "aria-live": "polite" }); tilesBox = h("div", {});
       level = sel("Level", [["", "All levels"], ["info", "Info and above"], ["warn", "Warnings and errors"], ["error", "Errors only"]], kept.level, () => { kept.level = level.value; load(); });
       span = sel("Time range", [["15m", "Last 15 minutes"], ["1h", "Last hour"], ["6h", "Last 6 hours"], ["1d", "Last 24 hours"], ["7d", "Last 7 days"], ["all", "All of it"]], kept.span, () => { kept.span = span.value; load(); });
       count = sel("Lines", [["200", "200 lines"], ["1000", "1000 lines"], ["5000", "5000 lines"]], kept.count, () => { kept.count = count.value; load(); });
@@ -100,7 +106,7 @@ VIEWS.log = (() => {
       info = h("div", { class: "hint nomargin" });
       box = h("div", { class: "logbox", tabindex: "0", role: "log", "aria-label": "Log lines" });
       const gw = pickedGw();
-      main.append(status, section(gw ? "Log of gateway " + gwLabel(gw) : state.target === CLUSTER ? "Log of the cluster" : "Log",
+      main.append(status, tilesBox, section(gw ? "Log of gateway " + gwLabel(gw) : state.target === CLUSTER ? "Log of the cluster" : "Log",
         h("div", { class: "toolbar tight logbar" }, search, level, span, count,
           h("label", { class: "opt" }, live, " Live")),
         h("div", { class: "toolbar tight" },

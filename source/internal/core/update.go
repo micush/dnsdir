@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -39,6 +40,7 @@ const (
 	maxSourceFiles   = 4000
 	MaxUploadBytes   = 32 << 20
 	buildTimeout     = 10 * time.Minute
+	buildAttempts    = 3
 	maxBootAttempts  = 3
 	BootConfirmAfter = 60 * time.Second
 	retryAfterFail   = 10 * time.Minute
@@ -730,19 +732,31 @@ func (u *Updater) FindGo() (string, error) {
 	if p, err := exec.LookPath("go"); err == nil {
 		cands = append(cands, p)
 	}
-	cands = append(cands, "/usr/local/go/bin/go", "/usr/lib/go/bin/go", "/usr/lib/golang/bin/go", "/snap/bin/go") // /snap/bin is not on a service's PATH
+	cands = append(cands, "/usr/local/go/bin/go", "/usr/lib/go/bin/go", "/usr/lib/golang/bin/go")
 	if m, _ := filepath.Glob("/usr/lib/go-*/bin/go"); len(m) > 0 {
 		sort.Sort(sort.Reverse(sort.StringSlice(m)))
 		cands = append(cands, m...)
 	}
 	// the toolchain install.sh kept: under the old name until install.sh has moved it
 	cands = append(cands, "/usr/local/share/dnsdir/go/bin/go", "/usr/local/share/ddgw/go/bin/go")
+	cands = append(cands, "/snap/bin/go") // last: not on a service's PATH, and snap confinement has killed builds
 	for _, c := range cands {
 		if goUsable(c) {
 			return c, nil
 		}
 	}
 	return "", errors.New("no Go toolchain >= 1.24 found on this node (install Go, or re-run install.sh which keeps one under /usr/local/share/dnsdir/go)")
+}
+
+// killedBySignal reports a child that died from a signal rather than exiting.
+func killedBySignal(err error) bool {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		if ws, ok := ee.Sys().(syscall.WaitStatus); ok {
+			return ws.Signaled()
+		}
+	}
+	return false
 }
 
 // Build compiles the staged source natively and returns the binary path.
@@ -778,17 +792,37 @@ func (u *Updater) Build(ctx context.Context) (bin, version string, err error) {
 	defer cancel()
 	tmp := out + ".tmp"
 	os.Remove(tmp)
-	cmd := exec.CommandContext(bctx, goBin, "build", "-trimpath", "-ldflags=-s -w", "-o", tmp, ".")
-	cmd.Dir = filepath.Join(u.sourceDir(), "source") // the Go module (the archive also holds docs/, install.sh, contrib/)
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=1", "GOTOOLCHAIN=local", "GOFLAGS=-mod=mod",
-		"GOCACHE="+filepath.Join(u.dir, "gocache"), "GOPATH="+filepath.Join(u.dir, "gopath"), "HOME="+u.dir)
-	if outp, err := cmd.CombinedOutput(); err != nil {
+	// A toolchain killed from outside ("signal: terminated" a few seconds in,
+	// seen with snap-packaged Go) is retried: the build cache keeps what was
+	// already compiled, so a retry is cheap. Our own timeout/cancel is not.
+	var berr error
+	for attempt := 1; attempt <= buildAttempts; attempt++ {
+		os.Remove(tmp)
+		cmd := exec.CommandContext(bctx, goBin, "build", "-trimpath", "-ldflags=-s -w", "-o", tmp, ".")
+		cmd.Dir = filepath.Join(u.sourceDir(), "source") // the Go module (the archive also holds docs/, install.sh, contrib/)
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=1", "GOTOOLCHAIN=local", "GOFLAGS=-mod=mod",
+			"GOCACHE="+filepath.Join(u.dir, "gocache"), "GOPATH="+filepath.Join(u.dir, "gopath"), "HOME="+u.dir)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // signals aimed at indir's group do not reach the build
+		outp, err := cmd.CombinedOutput()
+		if err == nil {
+			berr = nil
+			break
+		}
 		os.Remove(tmp)
 		msg := strings.TrimSpace(string(outp))
 		if len(msg) > 1500 {
 			msg = "…" + msg[len(msg)-1500:]
 		}
-		return "", "", fmt.Errorf("go build failed: %v\n%s", err, msg)
+		berr = fmt.Errorf("go build failed: %v (%s)\n%s", err, goBin, msg)
+		if bctx.Err() != nil || !killedBySignal(err) || attempt == buildAttempts {
+			return "", "", berr
+		}
+		Warnf("update: the Go toolchain (%s) was killed by a signal (%v) — retrying the build, attempt %d of %d", goBin, err, attempt+1, buildAttempts)
+		select {
+		case <-time.After(3 * time.Second):
+		case <-bctx.Done():
+			return "", "", berr
+		}
 	}
 	if err := checkBuilt(tmp, version); err != nil {
 		os.Remove(tmp)

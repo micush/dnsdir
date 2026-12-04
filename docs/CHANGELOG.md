@@ -1,5 +1,10 @@
 # Changelog
 
+## [v690] - 2026-12-04 — upgrades no longer need a reboot when the Go toolchain gets killed
+
+- A node could fail an update with "go build failed: signal: terminated" a few seconds into the build (seen with the snap-packaged Go) and keep failing until rebooted. The updater now retries the build up to 3 times when the toolchain dies from a signal; real compile errors and the timeout still fail at once.
+- The build runs in its own process group, and a non-snap Go is preferred over /snap/bin/go. The failure message names the Go binary used.
+
 ## [v689] - 2026-12-04 — Operate ▸ DNS Cache: who last asked
 
 ### Added

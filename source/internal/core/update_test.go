@@ -263,3 +263,16 @@ func TestUpdateGuardConfirm(t *testing.T) {
 		t.Fatalf("history: %+v", ev)
 	}
 }
+
+func TestKilledBySignal(t *testing.T) {
+	err := exec.Command("sh", "-c", "kill -TERM $$").Run()
+	if !killedBySignal(err) {
+		t.Fatalf("a TERM-killed child must count as killed by a signal: %v", err)
+	}
+	if killedBySignal(exec.Command("sh", "-c", "exit 2").Run()) {
+		t.Fatal("a plain non-zero exit is not a signal")
+	}
+	if killedBySignal(nil) {
+		t.Fatal("nil is not a signal")
+	}
+}

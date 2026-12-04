@@ -21,6 +21,15 @@ import (
 	"dnsdir/internal/web"
 )
 
+// cacheSource is what Operate ▸ DNS Cache asks of the answer caches (core.Supervisor).
+type cacheSource interface {
+	CachePools() []core.CachePool
+	CacheList(pool int, dir, find string, limit int) (core.CacheListing, error)
+	CacheEntry(pool int, id string) (core.CacheDetail, error)
+	CacheRemove([]core.CacheTarget) int
+	CacheAdd(pool int, name, typ string) (core.CacheAdded, error)
+}
+
 // Mgmt is the management layer the CLI (over the status socket) and the web
 // GUI both call: configuration with history, the GUI certificate, the
 // cluster, and software updates.  Keeping one implementation behind both
@@ -68,6 +77,7 @@ type Mgmt struct {
 	regNameFn func(ctx context.Context, name, old string, addr netip.Addr) ([]string, error) // sends the dynamic update that registers a client name (regname.go)
 	othersFn  func() int                                                                     // how many other nodes are in service (tests replace it; nil asks the cluster)
 	lastFn    func() string                                                                  // names a gateway only this node serves, "" if none (tests replace it; nil asks the cluster)
+	cacheSrc  cacheSource                                                                    // looks into and deletes from this node's answer caches
 	clearFn   func() int                                                                     // empties this node's answer caches
 	flushFn   func(name string) int                                                          // drops a name from this node's answer caches
 	poolOf    func(gid int) *core.Pool                                                       // the DNS pool serving a gateway on this node (the cache warm start, cachewarm.go)

@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,6 +27,8 @@ import (
 // 300: RFC 9520 allows 1 second to 5 minutes), so that a client that asks again and again for a name that fails does not send
 // each question upstream.  It is kept under the same key as an answer would be, answered as a plain SERVFAIL or REFUSED, forgotten
 // when a server that was down comes back up, replaced by the answer as soon as there is one, and counted apart (FailHits).
+//
+// An answer may also be added by hand (cacheadd.go); it serves any client that has none of its own.
 //
 // The cache key is the lower-cased name, type and class, the RD, AD and CD flags, whether the query had EDNS and its DO
 // bit, the UDP size the client allows (UDP answers are limited to it), the transport, and — when ECS is on — the client's
@@ -123,6 +126,8 @@ type RespCache struct {
 	pfSem          chan struct{}
 	Prefetched     atomic.Uint64 // answers refreshed in the background
 	PrefetchFailed atomic.Uint64 // refreshes that got no usable answer
+
+	added atomic.Bool // an answer was added by hand at some time (cacheadd.go)
 }
 
 const (
@@ -560,6 +565,9 @@ func (c *RespCache) store(key string, resp []byte, age time.Duration, fromPeer b
 	msg, ttls, life, ok := c.prepare(resp)
 	if !ok || age < 0 || age >= life {
 		return false
+	}
+	if strings.HasSuffix(key, addedSuffix) {
+		c.added.Store(true)
 	}
 	sh := c.shardFor(key)
 	qEnd, _ := QuestionEnd(msg)

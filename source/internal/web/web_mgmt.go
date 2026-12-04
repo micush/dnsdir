@@ -117,6 +117,13 @@ func (w *WebServer) mgmtRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/schedule/run", w.authed(w.op("schedule.run", nil)))
 	mux.HandleFunc("GET /api/dnslookup/full", w.authed(w.op("dns.lookup.full", []string{"lookup"})))
 	// a flush goes to every node: this one asks the others, which are asked on the second route (this node only)
+	// looking into this node's cache, adding and deleting: add and delete go to every node, add-node and delete-node to this one only
+	mux.HandleFunc("GET /api/cache/list", w.authed(w.op("cache.list", []string{"pool", "dir", "find", "max"})))
+	mux.HandleFunc("GET /api/cache/entry", w.authed(w.op("cache.entry", []string{"pool", "id_key"})))
+	mux.HandleFunc("POST /api/cache/add", w.authed(w.op("cache.add.cluster", nil)))
+	mux.HandleFunc("POST /api/cache/add-node", w.authed(w.op("cache.add", nil)))
+	mux.HandleFunc("POST /api/cache/delete", w.authed(w.op("cache.delete.cluster", nil)))
+	mux.HandleFunc("POST /api/cache/delete-node", w.authed(w.op("cache.delete", nil)))
 	mux.HandleFunc("POST /api/cache/flush", w.authed(w.op("cache.flush.cluster", nil)))
 	mux.HandleFunc("POST /api/cache/flush-node", w.authed(w.op("cache.flush", nil)))
 	mux.HandleFunc("POST /api/cache/clear", w.authed(w.op("cache.clear.cluster", nil)))

@@ -326,6 +326,12 @@ func (f *DNSFrontend) resolveRaw(query []byte, tcp bool, client netip.Addr, qi *
 				}
 				return resp
 			}
+			if r == nil {
+				if resp := c.getAdded(query, qi, tcp); resp != nil { // an answer added by hand (cacheadd.go)
+					f.cacheServed(p, c, resp)
+					return resp
+				}
+			}
 			ckey = string(kb) // a miss: the key is kept (flight table, cache)
 			// the same question already on its way to an upstream: wait for that answer instead of sending another
 			call, leader = f.joinFlight(ckey)

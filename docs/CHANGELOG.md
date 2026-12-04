@@ -1,5 +1,98 @@
 # Changelog
 
+## [v688] - 2026-12-04 — Operate ▸ DNS Cache: right-click ▸ Add
+
+### Added
+
+- **Operate ▸ DNS Cache**: right-click ▸ **Add** takes a name and a type, asks the servers and puts the answer into the cache (**All Nodes** or one node). `--cache-add NAME [--type T] [--group N]` does the same.
+- An added answer serves any client that has no cached answer of its own for the name and type, whatever its client subnet, transport or EDNS, until its TTL ends. Not queries with DO or CD set, not a UDP query it does not fit, and a policy rule or block list comes first.
+
+### Verified
+
+`gofmt -l`, `go vet`, `go test` (the main package failed once, in a test not noted, and passed on rerun), `go test -race`, cross-builds for amd64, arm64, arm, 386 and riscv64, `node --check`. Two clustered daemons in separate network namespaces with a stub server: Add from either node reaches both; with the server stopped both answer the added name; a client with its own subnet is served from it over UDP and TCP; a DO query is not; delete removes it. Headless Chromium: the menu, the Add box, a failed add, and the added row.
+
+### Not verified
+
+Real upstream servers, a real Windows or other stub resolver, and a pool of a single gateway in the browser.
+
+## [v687] - 2026-12-04 — Monitor ▸ DNS: no Clear button on the Cache box
+
+### Removed
+
+- **Monitor ▸ DNS**: the **Clear** button on the **Cache** box. **Operate ▸ DNS Cache** replaces it. `--cache-clear`, the scheduler task and the alert fix that empty the cache are unchanged.
+
+### Verified
+
+`go test`, `node --check`; headless Chromium: Monitor ▸ DNS shows the Cache box with no button and no page errors.
+
+### Not verified
+
+Race tests, cross-builds and a cluster run: only the web page and docs changed.
+
+## [v686] - 2026-12-04 — Operate ▸ DNS Cache: new name, Filter, no time left on the row
+
+### Changed
+
+- **Operate ▸ DNS** is renamed **Operate ▸ DNS Cache**: the cache is all it operates.
+- **Operate ▸ DNS Cache**: an answer's row no longer repeats the seconds left; open it to see them. The row still says **failure** or the error code.
+- **Operate ▸ DNS Cache**: the box labelled *Find a name* is now **Filter**, which is what it does.
+
+### Verified
+
+`go test`, `node --check`; headless Chromium: answer rows show no seconds, an opened answer does. The menu name and the **Filter** label were checked in Chromium too.
+
+### Not verified
+
+Race tests, cross-builds and a cluster run: no daemon code changed.
+
+## [v685] - 2026-12-04 — Operate ▸ DNS: the tree only
+
+### Changed
+
+- **Operate ▸ DNS**: there is no card beside the tree any more. Clicking an answer opens its records, time left and size under it in the tree.
+
+### Verified
+
+`go test`, `node --check`; headless Chromium: one card, an answer opens and closes in place, stays open over Refresh, Ctrl-click does not open, right-click menu works.
+
+### Not verified
+
+Race tests, cross-builds and a cluster run were not repeated: no daemon code changed.
+
+## [v684] - 2026-12-04 — Operate ▸ DNS: no box for folders
+
+### Changed
+
+- **Operate ▸ DNS**: the box beside the tree shows only when one answer is selected, and has no Delete button. Folders, multiple selections and no selection show the tree alone. Delete with right-click or the Delete key, as before.
+
+### Verified
+
+`gofmt -l`, `go vet`, `go test` (one host-name test failed once in the full run and passed on rerun), `node --check`; headless Chromium: no box for none, a folder or a multi-selection; box without a button for one answer; menu and Delete key open the confirmation.
+
+### Not verified
+
+Race tests, cross-builds and a cluster run were not repeated: no daemon code changed.
+
+## [v683] - 2026-12-03 — Operate ▸ DNS: look inside the answer cache
+
+### Added
+
+- **Operate ▸ DNS**: the answer cache of the node picked in the top bar as a tree of domains. An answer shows its records, time left, transport, UDP size, flags and client subnet. Ctrl/⌘-click and Shift-click select several rows; right-click, the Delete key or the button deletes them, on all nodes or the shown one only. **Find a name** narrows the tree, and deleting a folder then removes only the matching names. With several pools, each is a folder at the top. Read-only accounts can look but not delete.
+- CLI: `--cache-show NAME [--group N]` and `--cache-delete NAME [--group N]`.
+- API: `GET /api/cache/list`, `GET /api/cache/entry`, `POST /api/cache/delete` (every node), `POST /api/cache/delete-node`.
+
+The cache is a hash map, so a listing walks every entry. Only the entry pointers are copied under a shard's lock, and one walk runs at a time. In the sandbox (2 CPUs, a million entries) a listing took about 190 ms and one shard's copy under its lock about 0.7 ms. Nothing walks the cache unless somebody asks.
+
+### Verified
+
+`gofmt -l`, `go vet`, `go test -race`, the `CGO_ENABLED=0` vet and tests, cross-builds for amd64, arm64, arm, 386 and riscv64, `node --check`. Two daemons in separate network namespaces, clustered, with a stub upstream: `--cache-show`, and `--cache-delete` from the primary and from a replica emptied both. Headless Chromium against them, signed in through PAM: browsing, records, Ctrl and Shift selection, the right-click menu, Delete key, all-nodes and one-node delete, delete with Find, the other node through the node picker, a read-only account (no menu or button; POST refused), a TXT record holding HTML (shown as text), the help panel, light and dark. On the same pair: a shared edit on the replica reached both, versions list/diff/restore, certificate install served by both and reverted, promotion, PAM login refused for a wrong password and a user outside the group, and a pushed upgrade (a copy of this tree as v684) applied on both nodes.
+
+The PAM binding was built and run natively on amd64 only; the other architectures were cross-compiled with the stub.
+
+### Not verified
+
+Root being refused at login (the attempt hit the lockout first). A cache under real query load while browsing or deleting; ECS client subnets and several pools in the browser; ⌘-click and Ctrl-click on a real Mac; phone-width use beyond the page loading.
+
 ## [v682] - 2026-12-01 — The certificate pages get the dashboard look
 
 Certificate (GUI) and DNS Certificate now open with a days-left ring and tiles for trust, subject, names and source, as in cfgdir and logdir. They share one view in `core.js`, so both changed. No daemon behaviour changed.

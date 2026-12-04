@@ -44,6 +44,13 @@ func (m *Mgmt) Op(cmd string, raw json.RawMessage, actor string) (any, error) {
 		Repo     string                     `json:"repo"`
 		DataB64  string                     `json:"data"`
 		Limit    int                        `json:"limit"`
+		CPool    string                     `json:"pool"` // cache.list, cache.entry: which pool (text: it arrives in a URL)
+		CDir     string                     `json:"dir"`
+		CID      string                     `json:"id_key"`
+		CFind    string                     `json:"find"`
+		CLimit   string                     `json:"max"`
+		Items    []core.CacheTarget         `json:"items"`
+		CType    string                     `json:"type"` // cache.add: the record type
 		Hostname string                     `json:"hostname"`
 		LogLevel string                     `json:"level"`
 		LogText  string                     `json:"q"`
@@ -417,6 +424,83 @@ func (m *Mgmt) Op(cmd string, raw json.RawMessage, actor string) (any, error) {
 		return map[string]any{"started": true}, nil
 	case "dns.lookup.full":
 		return core.QueryFull(a.Lookup)
+	// looking into the answer cache (Operate ▸ DNS Cache, --cache-show) and deleting from it
+	case "cache.list", "cache.entry":
+		if m.cacheSrc == nil {
+			return nil, errors.New("the cache is not available on this node")
+		}
+		if a.CPool == "" {
+			return map[string]any{"pools": m.cacheSrc.CachePools()}, nil
+		}
+		pool, err := strconv.Atoi(a.CPool)
+		if err != nil {
+			return nil, errors.New("pool must be a number")
+		}
+		if cmd == "cache.entry" {
+			return m.cacheSrc.CacheEntry(pool, a.CID)
+		}
+		limit, _ := strconv.Atoi(a.CLimit)
+		return m.cacheSrc.CacheList(pool, a.CDir, a.CFind, limit)
+	case "cache.add":
+		return m.cacheAdd(a.CPool, a.QName, a.CType, actor)
+	case "cache.add.cluster":
+		if _, _, err := core.CacheQuestion(a.QName, a.CType); err != nil {
+			return nil, err
+		}
+		body, _ := json.Marshal(map[string]string{"pool": a.CPool, "name": a.QName, "type": a.CType})
+		parts, infos := cluster.ClusterGatherReq(context.Background(), m.cl, core.ProxyReq{User: actor, Method: "POST", Path: "/api/cache/add-node", CT: "application/json", Body: body}, cluster.ClusterStatsTimeout,
+			func() (*core.CacheAdded, error) {
+				r, err := m.cacheAdd(a.CPool, a.QName, a.CType, actor)
+				return &r, err
+			})
+		added := 0
+		for _, p := range parts {
+			if p.R != nil {
+				added++
+			}
+		}
+		// a node that does not serve this pool has nothing to add it to: that is not a failure
+		skipped := false
+		for i := range infos {
+			if strings.Contains(infos[i].Error, core.ErrNoCachePool.Error()) {
+				infos[i].Error, skipped = "", true
+			}
+		}
+		if added == 0 {
+			for _, i := range infos {
+				if i.Error != "" {
+					return nil, errors.New(i.Error)
+				}
+			}
+			if skipped {
+				return nil, core.ErrNoCachePool
+			}
+			return nil, errors.New("no node answered")
+		}
+		return map[string]any{"added": added, "nodes": infos}, nil
+	case "cache.delete":
+		n, err := m.cacheDelete(a.Items, actor)
+		return map[string]any{"deleted": n}, err
+	case "cache.delete.cluster":
+		if err := core.CheckCacheTargets(a.Items); err != nil {
+			return nil, err
+		}
+		body, _ := json.Marshal(map[string]any{"items": a.Items})
+		parts, infos := cluster.ClusterGatherReq(context.Background(), m.cl, core.ProxyReq{User: actor, Method: "POST", Path: "/api/cache/delete-node", CT: "application/json", Body: body}, cluster.ClusterStatsTimeout,
+			func() (*struct{ Deleted int }, error) {
+				n, err := m.cacheDelete(a.Items, actor)
+				return &struct{ Deleted int }{n}, err
+			})
+		if len(parts) == 0 {
+			return nil, errors.New("no node answered")
+		}
+		total := 0
+		for _, p := range parts {
+			if p.R != nil {
+				total += p.R.Deleted
+			}
+		}
+		return map[string]any{"deleted": total, "nodes": infos}, nil
 	case "cache.flush":
 		name, err := core.CacheFlushName(a.QDomain)
 		if err != nil {
@@ -754,4 +838,33 @@ func resolveNodes(m *Mgmt, in []string) []string {
 		}
 	}
 	return out
+}
+
+// cacheAdd fetches name and type and puts the answer into this node's cache.
+func (m *Mgmt) cacheAdd(pool, name, typ, actor string) (core.CacheAdded, error) {
+	n, err := strconv.Atoi(pool)
+	if err != nil {
+		return core.CacheAdded{}, errors.New("pool must be a number")
+	}
+	if m.cacheSrc == nil {
+		return core.CacheAdded{}, errors.New("the cache is not available on this node")
+	}
+	r, err := m.cacheSrc.CacheAdd(n, name, typ)
+	if err == nil {
+		core.Warnf("cache: %q added %s %s (%s) to the answer cache of this node", actor, r.Name, r.Type, r.Rcode)
+	}
+	return r, err
+}
+
+// cacheDelete removes the named answers from this node's caches.
+func (m *Mgmt) cacheDelete(items []core.CacheTarget, actor string) (int, error) {
+	if err := core.CheckCacheTargets(items); err != nil {
+		return 0, err
+	}
+	if m.cacheSrc == nil {
+		return 0, errors.New("the cache is not available on this node")
+	}
+	n := m.cacheSrc.CacheRemove(items)
+	core.Warnf("cache: %q deleted %d item(s) from the answer cache of this node (%d answers)", actor, len(items), n)
+	return n, nil
 }

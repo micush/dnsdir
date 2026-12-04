@@ -1,0 +1,274 @@
+"use strict";
+// AnyName web GUI: Operate ▸ DNS Cache, the answer cache of one node as a tree.  (CLI: --cache-show, --cache-add, --cache-delete)
+
+VIEWS.opdns = (() => {
+  const STEP = 200, MAX = 5000;
+  let treeEl, details, noteEl, errEl, findEl;
+  let pools, lists, open, limits, items, order, selected, anchor, find, drawn, seq = 0;
+
+  const readOnly = () => !!(state.session && state.session.read_only);
+  const num = (n) => Number(n).toLocaleString();
+  const answers = (n) => num(n) + (n === 1 ? " answer" : " answers");
+  const fail = (e) => { errEl.textContent = e && e.message ? e.message : String(e || ""); };
+  const folderKey = (pool, dir) => "d:" + pool + ":" + dir;
+  const q = (o) => Object.entries(o).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
+  const call = async (path) => (await api("GET", path)).data;
+
+  // the listing of one folder ("" is the top of a pool)
+  async function load(pool, dir) {
+    const key = folderKey(pool, dir);
+    lists[key] = await call("/api/cache/list?" + q({ pool, dir, find, max: limits[key] || STEP }));
+  }
+
+  // asks again for the pools and every open folder; what is gone leaves the tree and the selection
+  async function reload() {
+    const mine = ++seq;
+    errEl.textContent = "";
+    try {
+      const p = (await call("/api/cache/list")).pools;
+      if (mine !== seq) return;
+      pools = p;
+      lists = {};
+      details = {};
+      const walk = async (pool, dir) => {
+        await load(pool, dir);
+        for (const e of lists[folderKey(pool, dir)].entries) {
+          const key = "e:" + pool + ":" + e.id;
+          if (mine === seq && open.has(key)) await loadAnswer(key, pool, e.id);
+        }
+        for (const f of lists[folderKey(pool, dir)].folders) {
+          if (mine === seq && open.has(folderKey(pool, f.dir))) await walk(pool, f.dir);
+        }
+      };
+      for (const pl of pools) if (pools.length === 1 || open.has("p:" + pl.pool)) await walk(pl.pool, "");
+    } catch (e) { if (mine === seq) fail(e); }
+    if (mine !== seq) return;
+    drawn = true;
+    draw();
+    for (const k of [...selected]) if (!items.has(k)) selected.delete(k);
+    draw();
+  }
+
+  // the rows that show, top to bottom
+  function rows() {
+    const out = [];
+    items = new Map();
+    const add = (it) => { items.set(it.key, it); out.push(it); };
+    const walk = (pool, dir, depth, parent) => {
+      const l = lists[folderKey(pool, dir)];
+      if (!l) return;
+      for (const f of l.folders) {
+        const key = folderKey(pool, f.dir);
+        add({ key, kind: "folder", pool, dir: f.dir, label: f.label, name: f.name, count: f.count, failures: f.failures, depth, parent, open: open.has(key) });
+        if (open.has(key)) walk(pool, f.dir, depth + 1, key);
+      }
+      const more = (n, what) => out.push({ key: "m:" + what + folderKey(pool, dir), kind: "more", pool, dir, depth, left: n });
+      if (l.more_folders) more(l.more_folders, "f");
+      for (const e of l.entries) {
+        const label = e.type + "  " + e.transport + (e.transport === "UDP" ? " " + e.udp_size : "") + (e.flags ? "  " + e.flags : "") + (e.subnet ? "  " + e.subnet : "");
+        const key = "e:" + pool + ":" + e.id;
+        add({ key, kind: "entry", pool, id: e.id, label, name: (e.name || ".") + " " + label, count: 1, entry: e, depth, parent, open: open.has(key) });
+        if (open.has(key)) for (const text of details[key] || []) out.push({ kind: "info", text, depth: depth + 1 });
+      }
+      if (l.more_entries) more(l.more_entries, "e");
+    };
+    if (pools.length === 1) walk(pools[0].pool, "", 0, null);
+    else for (const p of pools) {
+      const key = "p:" + p.pool, l = lists[folderKey(p.pool, "")];
+      const count = l && find ? l.folders.reduce((a, f) => a + f.count, l.entries.length) : p.entries;
+      add({ key, kind: "pool", pool: p.pool, label: p.label, name: p.label, count, depth: 0, parent: null, open: open.has(key) });
+      if (open.has(key)) walk(p.pool, "", 1, key);
+    }
+    order = out.filter((r) => r.kind !== "more" && r.kind !== "info").map((r) => r.key);
+    return out;
+  }
+
+  // what is selected, without what a selected folder already holds
+  const chosen = () => [...selected].map((k) => items.get(k)).filter(Boolean).filter((it) => {
+    for (let p = it.parent; p; p = items.get(p).parent) if (selected.has(p)) return false;
+    return true;
+  });
+
+  async function toggleOpen(it) {
+    if (open.has(it.key)) { open.delete(it.key); draw(); return; }
+    open.add(it.key);
+    if (it.kind === "entry") { await loadAnswer(it.key, it.pool, it.id); draw(); return; }
+    const dir = it.kind === "pool" ? "" : it.dir;
+    try { if (!lists[folderKey(it.pool, dir)] || it.kind === "pool") await load(it.pool, dir); } catch (e) { fail(e); }
+    draw();
+  }
+
+  function toggleSelect(it) {
+    if (selected.has(it.key)) selected.delete(it.key); else selected.add(it.key);
+    anchor = it.key;
+    draw();
+  }
+
+  function clickRow(it, ev) {
+    noteEl.textContent = "";
+    if (ev.shiftKey) {
+      const a = order.indexOf(anchor), b = order.indexOf(it.key);
+      const range = a < 0 ? [it.key] : order.slice(Math.min(a, b), Math.max(a, b) + 1);
+      if (!(ev.ctrlKey || ev.metaKey)) selected.clear();
+      range.forEach((k) => selected.add(k));
+      draw();
+    } else if (ev.ctrlKey || ev.metaKey) toggleSelect(it);
+    else {
+      selected = new Set([it.key]);
+      anchor = it.key;
+      draw();
+      toggleOpen(it);
+    }
+  }
+
+  function menuRow(it, ev) {
+    // on a Mac, Ctrl-click arrives here as the primary button: it adds to the selection
+    if (ev.ctrlKey && ev.button === 0) { ev.preventDefault(); toggleSelect(it); return; }
+    if (!selected.has(it.key)) { selected = new Set([it.key]); anchor = it.key; draw(); }
+    if (readOnly()) { ev.preventDefault(); return; }
+    const n = chosen().length;
+    rowMenu([["Add…", () => askAdd(it)], [n > 1 ? "Delete " + n + " Items…" : "Delete…", askDelete, "danger"]])(ev);
+  }
+
+  function rowButton(it) {
+    if (it.kind === "info") {
+      const line = h("div", { class: "ctree-info" }, it.text);
+      line.style.paddingLeft = 1.8 + it.depth * 1.1 + "rem";
+      return line;
+    }
+    if (it.kind === "more") {
+      const key = folderKey(it.pool, it.dir), at = limits[key] || STEP;
+      const b = h("button", { type: "button", class: "ctree-row muted", disabled: at >= MAX, title: at >= MAX ? "Use Filter to narrow the list" : null,
+        onclick: async () => { limits[key] = Math.min(MAX, at + STEP); try { await load(it.pool, it.dir); } catch (e) { fail(e); } draw(); } },
+        h("span", { class: "ctree-caret" }), h("span", { class: "ctree-name" }, num(it.left) + " more…"));
+      b.style.paddingLeft = 0.5 + it.depth * 1.1 + "rem";
+      return b;
+    }
+    const e = it.entry;
+    const b = h("button", { type: "button", class: "ctree-row" + (selected.has(it.key) ? " sel" : ""), "data-key": it.key, "aria-pressed": String(selected.has(it.key)),
+      "aria-expanded": String(!!it.open), onclick: (ev) => clickRow(it, ev), oncontextmenu: (ev) => menuRow(it, ev) },
+      h("span", { class: "ctree-caret" }, it.open ? "▾" : "▸"),
+      h("span", { class: "ctree-name" }, it.label),
+      h("span", { class: "ctree-meta" + ((e && e.failure) || it.failures ? " warn" : "") }, e ? (e.failure ? "failure" : e.rcode !== "NOERROR" ? e.rcode : "") : num(it.count)));
+    b.style.paddingLeft = 0.5 + it.depth * 1.1 + "rem";
+    return b;
+  }
+
+  function draw() {
+    if (!drawn) return;
+    const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : null;
+    const list = rows();
+    clear(treeEl).append(...(list.length ? list.map(rowButton) : [h("div", { class: "empty" }, !pools.length ? "The cache is off" : find ? "No match" : "Nothing cached")]));
+    if (focused) for (const b of treeEl.children) if (b.dataset.key === focused) b.focus();
+  }
+
+  const TYPES = ["A", "AAAA", "CNAME", "MX", "NS", "PTR", "SOA", "SRV", "TXT", "NAPTR", "DS", "DNSKEY", "HTTPS"];
+
+  // fetch a name and put the answer into the cache; at is the row right-clicked, or null
+  function askAdd(at) {
+    if (readOnly() || !pools || !pools.length) return;
+    errEl.textContent = "";
+    const pool = at ? at.pool : pools[0].pool;
+    const start = !at || at.kind === "pool" ? "" : at.kind === "folder" ? at.name : at.entry.name;
+    const d = h("dialog", { class: "cv-dialog", "aria-label": "Add to the cache" });
+    const close = () => { try { d.close(); } catch (_) { /* closed */ } d.remove(); };
+    d.addEventListener("close", () => d.remove());
+    const nameEl = h("input", { type: "text", value: start, "aria-label": "Name", autocomplete: "off", spellcheck: "false" });
+    const typeEl = h("select", { "aria-label": "Type" }, TYPES.map((t) => h("option", { value: t }, t)));
+    if (at && at.kind === "entry" && TYPES.includes(at.entry.type)) typeEl.value = at.entry.type;
+    const bad = h("div", { class: "bad-text", role: "alert" });
+    const buttons = [];
+    const go = async (path) => {
+      const name = nameEl.value.trim();
+      if (!name) { nameEl.focus(); return; }
+      bad.textContent = "";
+      buttons.forEach((b) => { b.disabled = true; });
+      try {
+        const r = (await api("POST", path, { pool: String(pool), name, type: typeEl.value })).data;
+        close();
+        await reload();
+        const failed = (r.nodes || []).filter((n) => n.error);
+        noteEl.textContent = "Added " + name + " " + typeEl.value + (r.rcode && r.rcode !== "NOERROR" ? " (" + r.rcode + ")" : "");
+        if (failed.length) fail(failed.map((n) => n.name + ": " + n.error).join(" · "));
+      } catch (e) {
+        bad.textContent = e.message;
+        buttons.forEach((b) => { b.disabled = false; });
+      }
+    };
+    const here = state.target && currentNode() ? nodeLabel(currentNode()) : "This Node";
+    const button = (text, path) => { const b = h("button", { class: "btn primary", type: "button", onclick: () => go(path) }, text); buttons.push(b); return b; };
+    const first = state.clustered ? "/api/cache/add" : "/api/cache/add-node";
+    nameEl.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); go(first); } });
+    d.append(h("h2", {}, "Add to the cache"), pools.length > 1 ? h("div", { class: "muted small" }, (pools.find((p) => p.pool === pool) || {}).label || "") : "",
+      h("div", { class: "cadd" }, nameEl, typeEl), bad,
+      h("div", { class: "toolbar" },
+        state.clustered ? [button("All Nodes", "/api/cache/add"), button(here + " Only", "/api/cache/add-node")] : button("Add", "/api/cache/add-node"),
+        h("button", { class: "btn", type: "button", onclick: close }, "Cancel")));
+    root.append(d);
+    d.showModal();
+    nameEl.focus();
+  }
+
+  // what an open answer shows under itself: its records, then how it is kept
+  async function loadAnswer(key, pool, id) {
+    try {
+      const d = await call("/api/cache/entry?" + q({ pool, id_key: id }));
+      const lines = d.records.map((r) => (r.section === "answer" ? "" : r.section + "  ") + r.name + "  " + r.ttl + "  " + r.type + "  " + r.data);
+      if (!lines.length) lines.push(d.failure ? "remembered failure, no records" : "no records");
+      lines.push([d.rcode, "expires in " + d.expires + " s of " + d.life, d.bytes + " B", d.subnet, d.added ? "any client" : ""].filter(Boolean).join(" · "));
+      details[key] = lines;
+    } catch (e) { details[key] = [e.message]; }
+  }
+
+  function askDelete() {
+    if (readOnly()) return;
+    const c = chosen();
+    if (!c.length) return;
+    errEl.textContent = "";
+    const shown = find; // what was listed is what gets deleted
+    const targets = c.map((i) => (i.kind === "entry" ? { pool: i.pool, id: i.id } : i.kind === "pool" ? { pool: i.pool, all: true, find: shown } : { pool: i.pool, dir: i.dir, find: shown }));
+    const d = h("dialog", { class: "cv-dialog", "aria-label": "Delete from the cache" });
+    const close = () => { try { d.close(); } catch (_) { /* closed */ } d.remove(); };
+    d.addEventListener("close", () => d.remove());
+    const go = async (path) => {
+      close();
+      try {
+        let n = 0;
+        for (let i = 0; i < targets.length; i += 1000) n += (await api("POST", path, { items: targets.slice(i, i + 1000) })).data.deleted;
+        selected.clear();
+        await reload();
+        noteEl.textContent = "Deleted " + num(n);
+      } catch (e) { fail(e); }
+    };
+    const names = c.slice(0, 5).map((i) => h("div", { class: "mono" }, i.name));
+    if (c.length > 5) names.push(h("div", { class: "muted" }, "and " + num(c.length - 5) + " more"));
+    const cancel = h("button", { class: "btn", type: "button", onclick: close }, "Cancel");
+    const here = state.target && currentNode() ? nodeLabel(currentNode()) : "This Node";
+    d.append(h("h2", {}, "Delete " + answers(c.reduce((a, i) => a + i.count, 0)) + "?"), h("div", { class: "cdel-names" }, names),
+      h("div", { class: "muted" }, shown && c.some((i) => i.kind !== "entry") ? "Only names containing “" + shown + "”" : ""),
+      h("div", { class: "toolbar" },
+        state.clustered ? [h("button", { class: "btn danger", type: "button", onclick: () => go("/api/cache/delete") }, "All Nodes"),
+          h("button", { class: "btn danger", type: "button", onclick: () => go("/api/cache/delete-node") }, here + " Only")]
+          : h("button", { class: "btn danger", type: "button", onclick: () => go("/api/cache/delete-node") }, "Delete"),
+        cancel));
+    root.append(d);
+    d.showModal();
+    cancel.focus();
+  }
+
+  return {
+    mount(main) {
+      pools = []; lists = {}; details = {}; limits = {}; open = new Set(); items = new Map(); order = []; selected = new Set(); anchor = null; find = ""; drawn = false;
+      let wait = null;
+      findEl = h("input", { type: "search", class: "cfind", placeholder: "Filter", "aria-label": "Filter", autocomplete: "off", spellcheck: "false",
+        oninput: () => { clearTimeout(wait); wait = setTimeout(() => { if (findEl.value.trim() === find) return; find = findEl.value.trim(); selected.clear(); noteEl.textContent = ""; reload(); }, 400); } });
+      noteEl = h("span", { class: "muted small", role: "status" });
+      errEl = h("span", { class: "bad-text", role: "alert" });
+      treeEl = h("div", { class: "ctree", "aria-label": "Cached names",
+        onkeydown: (ev) => { if (ev.key === "Delete" || (ev.key === "Backspace" && ev.metaKey)) { ev.preventDefault(); askDelete(); } } });
+      main.append(h("div", { class: "toolbar" }, findEl, h("button", { type: "button", class: "btn", onclick: () => { noteEl.textContent = ""; reload(); } }, "Refresh"), noteEl, errEl),
+        h("div", { class: "card", oncontextmenu: (ev) => { if (ev.defaultPrevented) return; if (readOnly()) return; rowMenu([["Add…", () => askAdd(null)]])(ev); } }, treeEl));
+      reload();
+    },
+  };
+})();

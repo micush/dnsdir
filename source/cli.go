@@ -32,27 +32,27 @@ type cliFlags struct {
 	schedule, scheduleHistory                                                                                               *bool
 	scheduleSet, scheduleDel, scheduleRun                                                                                   *string
 
-	users                                                                                                                                                                                                                                                        *bool
-	userAdd, userPasswd, userExpiry, userDel, userGrant, userRevoke, expires, hostname                                                                                                                                                                           *string
-	power, powerAt                                                                                                                                                                                                                                               *string
-	powerIn                                                                                                                                                                                                                                                      *int
-	blockStatus, blockPause, blockResume, bgp, bgpDisable, bgpEnable, logShow, statsShow, statsClear, cacheClear, hostShow, dnsUpdates, nodePause, nodeResume, nodeStatus, allNodes, captureList                                                                 *bool
-	logMin, logGrep, logSince, logLines, statsRange, statsRcode, statsClient, statsDomain, statsProto, whoisName, scanAddr, pingAddr, traceAddr, lookupAddr, cacheFlush, dnsLookup, hostRange, captureIface, captureSecs, captureFilter, captureFile, tshootFile *string
-	syslog, syslogOff, syslogOn, syslogTest, syslogInsecure                                                                                                                                                                                                      *bool
-	lldp, lldpOn, lldpOff                                                                                                                                                                                                                                        *bool
-	dnsOn, dnsOff, dnsNow, dnsRemove, dnsShow                                                                                                                                                                                                                    *bool
-	dnsKey, dnsDomain, dnsServer, dnsInterval, dnsTTL, dnsSkip                                                                                                                                                                                                   *string
-	syslogServer, syslogProto, syslogFacility, syslogFormat, syslogCA                                                                                                                                                                                            *string
-	ospf, ospfDisable, ospfEnable                                                                                                                                                                                                                                *bool
-	ospfRouterID, ospfIfAdd, ospfIfDel, ospfIfDisable, ospfIfEnable, ospfArea, ospfNetwork, ospfKey, ospfHello, ospfDead, ospfMetric                                                                                                                             *string
-	asn, routerID, asPrepend, bfd, nbrAdd, nbrDel, nbrDisable, nbrEnable, remoteAS, descr, passwd, multihop, keepalive, hold                                                                                                                                     *string
-	updateUpload, updatePush, updateCancel, updateAuto, updateRepo                                                                                                                                                                                               *string
-	canvas, vmacTest, tshoot, tshootCapture                                                                                                                                                                                                                      *bool
-	canvasPause, canvasResume, canvasMove, canvasAdd, canvasDel, canvasSet, vip, vip6, ifname, server, name, qtype, ecs, label, anycast, address, scope, node, realMACs                                                                                          *string
-	pos, group, ecsV4, ecsV6, spreadBand, downPercent, failThreshold, maxAttempts                                                                                                                                                                                *int
-	serverStats, gatewayStats, spread, lbMode                                                                                                                                                                                                                    *string
-	serverType, serverLists, certCheck, fwdRoute, blockUpdate, blockTest                                                                                                                                                                                         *string
-	latencyAlpha                                                                                                                                                                                                                                                 *float64
+	users                                                                                                                                                                                                                                                                                          *bool
+	userAdd, userPasswd, userExpiry, userDel, userGrant, userRevoke, expires, hostname                                                                                                                                                                                                             *string
+	power, powerAt                                                                                                                                                                                                                                                                                 *string
+	powerIn                                                                                                                                                                                                                                                                                        *int
+	blockStatus, blockPause, blockResume, bgp, bgpDisable, bgpEnable, logShow, statsShow, statsClear, cacheClear, hostShow, dnsUpdates, nodePause, nodeResume, nodeStatus, allNodes, captureList                                                                                                   *bool
+	logMin, logGrep, logSince, logLines, statsRange, statsRcode, statsClient, statsDomain, statsProto, whoisName, scanAddr, pingAddr, traceAddr, lookupAddr, cacheFlush, cacheShow, cacheDelete, cacheAdd, dnsLookup, hostRange, captureIface, captureSecs, captureFilter, captureFile, tshootFile *string
+	syslog, syslogOff, syslogOn, syslogTest, syslogInsecure                                                                                                                                                                                                                                        *bool
+	lldp, lldpOn, lldpOff                                                                                                                                                                                                                                                                          *bool
+	dnsOn, dnsOff, dnsNow, dnsRemove, dnsShow                                                                                                                                                                                                                                                      *bool
+	dnsKey, dnsDomain, dnsServer, dnsInterval, dnsTTL, dnsSkip                                                                                                                                                                                                                                     *string
+	syslogServer, syslogProto, syslogFacility, syslogFormat, syslogCA                                                                                                                                                                                                                              *string
+	ospf, ospfDisable, ospfEnable                                                                                                                                                                                                                                                                  *bool
+	ospfRouterID, ospfIfAdd, ospfIfDel, ospfIfDisable, ospfIfEnable, ospfArea, ospfNetwork, ospfKey, ospfHello, ospfDead, ospfMetric                                                                                                                                                               *string
+	asn, routerID, asPrepend, bfd, nbrAdd, nbrDel, nbrDisable, nbrEnable, remoteAS, descr, passwd, multihop, keepalive, hold                                                                                                                                                                       *string
+	updateUpload, updatePush, updateCancel, updateAuto, updateRepo                                                                                                                                                                                                                                 *string
+	canvas, vmacTest, tshoot, tshootCapture                                                                                                                                                                                                                                                        *bool
+	canvasPause, canvasResume, canvasMove, canvasAdd, canvasDel, canvasSet, vip, vip6, ifname, server, name, qtype, ecs, label, anycast, address, scope, node, realMACs                                                                                                                            *string
+	pos, group, ecsV4, ecsV6, spreadBand, downPercent, failThreshold, maxAttempts                                                                                                                                                                                                                  *int
+	serverStats, gatewayStats, spread, lbMode                                                                                                                                                                                                                                                      *string
+	serverType, serverLists, certCheck, fwdRoute, blockUpdate, blockTest                                                                                                                                                                                                                           *string
+	latencyAlpha                                                                                                                                                                                                                                                                                   *float64
 }
 
 func registerCLIFlags(fs *flag.FlagSet) *cliFlags {
@@ -84,7 +84,7 @@ func registerCLIFlags(fs *flag.FlagSet) *cliFlags {
 		users: b("users"), userAdd: s("user-add"), userPasswd: s("user-passwd"), userExpiry: s("user-expiry"), userDel: s("user-del"), userGrant: s("user-grant"), userRevoke: s("user-revoke"), expires: s("expires"), hostname: s("hostname"),
 		power: s("power"), powerAt: s("at"), powerIn: fs.Int("in", 0, ""),
 		nodePause: b("node-pause"), nodeResume: b("node-resume"), nodeStatus: b("node-status"),
-		logShow: b("log"), logMin: s("log-min"), logGrep: s("log-grep"), logSince: s("log-since"), logLines: s("log-lines"), statsShow: b("stats"), statsClear: b("stats-clear"), cacheClear: b("cache-clear"), scanAddr: s("scan"), pingAddr: s("ping"), lookupAddr: s("lookup"), cacheFlush: s("cache-flush"), traceAddr: s("traceroute"), statsRange: s("stats-range"), statsRcode: s("stats-rcode"), statsClient: s("stats-client"), statsDomain: s("stats-domain"), statsProto: s("stats-transport"), whoisName: s("whois"), dnsLookup: s("dns-lookup"), hostShow: b("host"), allNodes: b("all-nodes"), captureList: b("capture-interfaces"), captureIface: s("capture"), captureSecs: s("capture-seconds"), captureFilter: s("capture-filter"), captureFile: s("capture-file"), dnsUpdates: b("dns-updates"), hostRange: s("host-range"),
+		logShow: b("log"), logMin: s("log-min"), logGrep: s("log-grep"), logSince: s("log-since"), logLines: s("log-lines"), statsShow: b("stats"), statsClear: b("stats-clear"), cacheClear: b("cache-clear"), scanAddr: s("scan"), pingAddr: s("ping"), lookupAddr: s("lookup"), cacheFlush: s("cache-flush"), cacheShow: s("cache-show"), cacheDelete: s("cache-delete"), cacheAdd: s("cache-add"), traceAddr: s("traceroute"), statsRange: s("stats-range"), statsRcode: s("stats-rcode"), statsClient: s("stats-client"), statsDomain: s("stats-domain"), statsProto: s("stats-transport"), whoisName: s("whois"), dnsLookup: s("dns-lookup"), hostShow: b("host"), allNodes: b("all-nodes"), captureList: b("capture-interfaces"), captureIface: s("capture"), captureSecs: s("capture-seconds"), captureFilter: s("capture-filter"), captureFile: s("capture-file"), dnsUpdates: b("dns-updates"), hostRange: s("host-range"),
 		bgp: b("bgp"), bgpDisable: b("bgp-disable"), bgpEnable: b("bgp-enable"), nbrDisable: s("bgp-neighbor-disable"), nbrEnable: s("bgp-neighbor-enable"), asn: s("asn"), routerID: s("router-id"), asPrepend: s("as-prepend"), bfd: s("bfd"),
 		nbrAdd: s("bgp-neighbor-add"), nbrDel: s("bgp-neighbor-del"), remoteAS: s("remote-as"), descr: s("description"),
 		syslog: b("syslog"), syslogOff: b("syslog-disable"), syslogOn: b("syslog-enable"), syslogTest: b("syslog-test"), syslogInsecure: b("syslog-tls-insecure"),
@@ -564,6 +564,12 @@ func (f *cliFlags) run(sock string) bool {
 		}
 		core.Decode(core.Op(sock, "cache.flush.cluster", map[string]string{"domain": *f.cacheFlush}), &r)
 		fmt.Printf("%d cached answer(s) for %s dropped, on every node\n", r.Flushed, r.Name)
+	case *f.cacheShow != "":
+		showCache(sock, *f.cacheShow, *f.group)
+	case *f.cacheAdd != "":
+		addCache(sock, *f.cacheAdd, *f.qtype, *f.group)
+	case *f.cacheDelete != "":
+		deleteCache(sock, *f.cacheDelete, *f.group)
 	case *f.pingAddr != "":
 		runNetTool(sock, "ping", *f.pingAddr)
 	case *f.traceAddr != "":
@@ -1661,4 +1667,79 @@ func runScan(sock, addr string) {
 	if j.State == "error" {
 		os.Exit(1)
 	}
+}
+
+// showCache prints one level of this node's answer cache under name ("." is the top): the domains below it and the
+// answers for the name itself with their records.  group 0 shows every pool.
+func showCache(sock, name string, group int) {
+	var pools struct{ Pools []core.CachePool }
+	core.Decode(core.Op(sock, "cache.list", map[string]string{}), &pools)
+	for _, p := range pools.Pools {
+		if group != 0 && p.Pool != group {
+			continue
+		}
+		pool := strconv.Itoa(p.Pool)
+		var l core.CacheListing
+		core.Decode(core.Op(sock, "cache.list", map[string]string{"pool": pool, "dir": core.CacheDir(name), "max": strconv.Itoa(core.CacheListMax)}), &l)
+		fmt.Printf("%s: %d domain(s) below, %d answer(s) for the name itself\n", p.Label, len(l.Folders)+l.MoreFolders, len(l.Entries)+l.MoreEntries)
+		for _, f := range l.Folders {
+			fmt.Printf("  %-50s %d answer(s)\n", f.Name+"/", f.Count)
+		}
+		if l.MoreFolders > 0 {
+			fmt.Printf("  (%d more domains not shown)\n", l.MoreFolders)
+		}
+		for _, e := range l.Entries {
+			var d core.CacheDetail
+			core.Decode(core.Op(sock, "cache.entry", map[string]string{"pool": pool, "id_key": e.ID}), &d)
+			size := ""
+			if d.Transport == "UDP" {
+				size = " " + strconv.Itoa(d.UDPSize)
+			}
+			kind := d.Rcode
+			if d.Failure {
+				kind += " (remembered failure)"
+			}
+			fmt.Printf("  %s %s  %s  expires in %d of %d s  %s%s  %s %s\n", d.Name, d.Type, kind, d.Expires, d.Life, d.Transport, size, d.Flags, d.Subnet)
+			for _, r := range d.Records {
+				fmt.Printf("      %-10s %s %d %s %s\n", r.Section, r.Name, r.TTL, r.Type, r.Data)
+			}
+		}
+	}
+	if len(pools.Pools) == 0 {
+		fmt.Println("this node keeps no answer cache")
+	}
+}
+
+// addCache asks every node to fetch name and type and put the answer into its cache.  group 0 is the shared pool.
+func addCache(sock, name, typ string, group int) {
+	if typ == "" {
+		typ = "A"
+	}
+	var r struct {
+		Added int
+		Nodes []core.ClusterNodeInfo
+	}
+	core.Decode(core.Op(sock, "cache.add.cluster", map[string]string{"pool": strconv.Itoa(group), "name": name, "type": typ}), &r)
+	fmt.Printf("%s %s added to the cache of %d node(s)\n", name, strings.ToUpper(typ), r.Added)
+	for _, n := range r.Nodes {
+		if n.Error != "" {
+			fmt.Printf("  %s: %s\n", n.Name, n.Error)
+		}
+	}
+}
+
+// deleteCache drops name and everything below it from the answer cache of every node.
+func deleteCache(sock, name string, group int) {
+	dir := core.CacheDir(name)
+	if dir == "" {
+		fmt.Fprintln(os.Stderr, "name a domain; --cache-clear empties the whole cache")
+		os.Exit(1)
+	}
+	pool := -1
+	if group != 0 {
+		pool = group
+	}
+	var r struct{ Deleted int }
+	core.Decode(core.Op(sock, "cache.delete.cluster", map[string]any{"items": []core.CacheTarget{{Pool: pool, Dir: dir}}}), &r)
+	fmt.Printf("%d cached answer(s) at and below %s deleted, on every node\n", r.Deleted, name)
 }

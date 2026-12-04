@@ -176,7 +176,6 @@ td.wrap { white-space: normal; word-break: break-word; max-width: 28rem; }
 .stat:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(15, 23, 42, .12); }
 .stat .k { font-size: .74rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .gwstats { padding: .75rem .9rem .1rem; margin-bottom: 0; }
-.stat .kb { display: flex; justify-content: space-between; align-items: center; }
 .stat .v { font-size: 1.35rem; font-weight: 650; font-variant-numeric: tabular-nums; word-break: break-word; }
 .stat .v.small { font-size: .95rem; font-weight: 600; }
 
@@ -1142,3 +1141,20 @@ svg.cv text { font-family: inherit; letter-spacing: .005em; }
 svg.cv text.t2 { letter-spacing: .02em; }
 .cv-legend { width: fit-content; padding: .45rem .9rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); }
 
+
+/* ── Operate ▸ DNS Cache: the answer cache as a tree ── */
+.cadd { display: flex; gap: .5rem; }
+.cadd input { flex: 1; min-width: 0; }
+.cadd select { width: auto; }
+.ctree { padding: .6rem .4rem .4rem; max-height: calc(100vh - 11rem); overflow-y: auto; user-select: none; -webkit-user-select: none; }
+.ctree-info { padding-top: .15rem; padding-bottom: .15rem; font-family: var(--mono); font-size: .8rem; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.ctree-row { appearance: none; display: flex; gap: .5rem; align-items: center; width: 100%; min-height: 2rem; padding: .2rem .5rem; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ctree-row:hover { background: var(--surface-2); }
+.ctree-row.sel { background: var(--info-bg); }
+.ctree-row:disabled { cursor: default; }
+.ctree-caret { width: .8rem; flex: none; color: var(--muted); }
+.ctree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; font-family: var(--mono); font-size: .86rem; }
+.ctree-meta { flex: none; color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+.ctree-meta.warn { color: var(--warn); }
+.cdel-names { overflow-wrap: anywhere; margin-bottom: .5rem; }
+.toolbar input.cfind { width: auto; flex: 0 1 20rem; }

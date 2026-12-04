@@ -150,7 +150,7 @@ document.addEventListener("mouseover", (e) => {
   t.dataset.fit = "1";
   t.title = t.scrollWidth > t.clientWidth ? t.value : "";
 });
-const LOCAL_API = /^\/api\/(login|logout|session|proxy|tshoot\/download|cache\/flush|cache\/clear)(\/|\?|$)/;
+const LOCAL_API = /^\/api\/(login|logout|session|proxy|tshoot\/download|cache\/flush|cache\/clear|cache\/delete|cache\/add)(\/|\?|$)/;
 // The Node menu's "Cluster" entry: Monitor ▸ Statistics and Monitor ▸ Node show every node's numbers added together
 // (the node you are logged in to asks the others).  Only those two pages offer it, and only their two requests change;
 // anything else a page asks goes to this node as before.
@@ -325,7 +325,7 @@ function showLogin(message) {
 const TOPO = "Topology";
 const NAV_GROUPS = [
   ["Configure", [["cfg_general", "Settings"], ["cfg_groups", "Gateways"], ["cfg_dns", "DNS"], ["cfg_web", "Web GUI"], ["cfg_monitoring", "Monitoring"], ["cfg_alerts", "Alerts"], ["cfg_backup", "Backup"], ["anycast", "Anycast"], ["users", "Users"]]],
-  ["Operate", [["node", "Node"], ["cluster", "Cluster"], ["anycastop", "Anycast"], ["scheduler", "Scheduler"], ["history", "History"], ["updates", "Upgrade"]]],
+  ["Operate", [["node", "Node"], ["cluster", "Cluster"], ["opdns", "DNS Cache"], ["anycastop", "Anycast"], ["scheduler", "Scheduler"], ["history", "History"], ["updates", "Upgrade"]]],
   ["Monitor", [["stats", "Statistics"], ["host", "Node"], ["gateways", "Gateways"], ["nodes", "Cluster"], ["dns", "DNS"], ["anycaststatus", "Anycast"], ["alerts", "Alerts"], ["capture", "Capture"], ["log", "Log"]]],
 ];
 const TABS = [["topology", TOPO]].concat(NAV_GROUPS.flatMap(([, items]) => items));

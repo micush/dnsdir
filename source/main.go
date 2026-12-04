@@ -187,6 +187,9 @@ the web GUI):
                    --lookup ADDR|NAME   (what this node's resolver says: PTR of an address; A, AAAA, CNAME, MX, NS, TXT of a name)
                    --cache-flush NAME   (drop a name from the answer cache of every node)
                    --cache-clear   (empty the answer cache of every node)
+                   --cache-show NAME [--group N]   (what this node's cache holds under a domain; . is the top)
+                   --cache-add NAME [--type T] [--group N]   (fetch it and put it into the cache of every node)
+                   --cache-delete NAME [--group N]   (drop a domain and everything below it, on every node)
                    --whois NAME   (registration data of a domain, asked of its registry from this node)
                    --dns-updates   (the recent dynamic DNS updates: who, which zone, what, the primary's answer)
   Capture          --capture IFACE [--capture-seconds N] [--capture-filter EXPR] [--capture-file FILE] [--all-nodes]
@@ -622,6 +625,7 @@ func run(dc *core.DaemonConfig, confFile, sockPath, stateDir string) error {
 	mg.poolOf = sup.PoolFor
 	mg.flushFn = sup.FlushCache
 	mg.clearFn = sup.ClearCache
+	mg.cacheSrc = sup
 	mg.regNameFn = func(ctx context.Context, name, old string, addr netip.Addr) ([]string, error) {
 		return sup.RegisterClientName(ctx, sup.Config().DNS, name, old, addr)
 	}

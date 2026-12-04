@@ -25,20 +25,7 @@ VIEWS.dns = (() => {
         head: !srv.length ? "No upstream servers" : fbOnly ? "Every server is down: using the fallback" : upN === srv.length ? "All " + srv.length + (srv.length === 1 ? " server is up" : " servers are up") : (srv.length - upN) + " of " + srv.length + " servers are down",
         sub: pools.length + (pools.length === 1 ? " pool" : " pools") + (ansPct === null ? "" : " · " + ansPct + "% of queries answered") });
       out.append(KIT.top(heroEl, h("div", { class: "stats kit-tiles" }, stat("Queries", d.queries), stat("Answered", d.answered), stat("SERVFAIL", d.servfail),
-        (() => {
-          const tile = stat("Cache", kept.length ? size(cacheBytes) : "off", false, kept.length ? Number(cacheEntries).toLocaleString() + " answers kept" : null);
-          if (!kept.length) return tile;
-          const b = h("button", { type: "button", class: "btn small", title: "Empty the answer cache of every node",
-            onclick: async () => {
-              b.disabled = true;
-              const c = (await api("POST", "/api/cache/clear", {})).data || {};
-              b.textContent = c.cleared === undefined ? "Failed" : "Cleared";
-              setTimeout(() => { b.disabled = false; b.textContent = "Clear"; }, 2000);
-            } }, "Clear");
-          tile.firstChild.append(b);
-          tile.firstChild.classList.add("kb");
-          return tile;
-        })())));
+        stat("Cache", kept.length ? size(cacheBytes) : "off", false, kept.length ? Number(cacheEntries).toLocaleString() + " answers kept" : null))));
       // "group 1 192.168.0.5:53" -> where each gateway answers, shown on its own card
       const addrsOf = {};
       for (const l of d.listeners || []) { const m = /^group (\d+) (.+)$/.exec(l); if (m) (addrsOf[m[1]] = addrsOf[m[1]] || []).push(m[2]); }

@@ -22,7 +22,7 @@ func TestAddedAnswerServesAnyClient(t *testing.T) {
 	get := func(q []byte, tcp bool) []byte {
 		var i qinfo
 		parseQuestion(q, &i)
-		return c.getAdded(q, &i, tcp)
+		return c.getAdded(q, &i, tcp, netip.Addr{})
 	}
 	if get(base, false) != nil {
 		t.Fatal("served from a cache nothing was added to")
@@ -96,10 +96,10 @@ func TestAddedAnswerTooBigForUDP(t *testing.T) {
 	if !c.store(string(addedKey(nil, &qi, 1)), resp, 0, false) {
 		t.Fatal("not stored")
 	}
-	if c.getAdded(q, &qi, false) != nil {
+	if c.getAdded(q, &qi, false, netip.Addr{}) != nil {
 		t.Fatal("over 512 bytes served to a UDP client without EDNS")
 	}
-	if c.getAdded(q, &qi, true) == nil {
+	if c.getAdded(q, &qi, true, netip.Addr{}) == nil {
 		t.Fatal("not served over TCP")
 	}
 }

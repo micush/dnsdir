@@ -1703,6 +1703,13 @@ func showCache(sock, name string, group int) {
 			for _, r := range d.Records {
 				fmt.Printf("      %-10s %s %d %s %s\n", r.Section, r.Name, r.TTL, r.Type, r.Data)
 			}
+			if d.AskedBy != "" {
+				who := d.AskedBy
+				if d.AskedName != "" {
+					who += " (" + d.AskedName + ")"
+				}
+				fmt.Printf("      last asked by %s, %d s ago\n", who, d.AskedAgo)
+			}
 		}
 	}
 	if len(pools.Pools) == 0 {

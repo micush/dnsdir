@@ -319,7 +319,7 @@ func (f *DNSFrontend) resolveRaw(query []byte, tcp bool, client netip.Addr, qi *
 			if r != nil { // answers from a policy row's servers are cached apart (policy.go)
 				kb = append(append(kb, '|', '@'), r.tag...)
 			}
-			if resp, pf := c.getBytesPF(kb, query, qi.nameEnd+4, r == nil); resp != nil {
+			if resp, pf := c.getBytesPF(kb, query, qi.nameEnd+4, r == nil, client); resp != nil {
 				f.cacheServed(p, c, resp)
 				if pf {
 					f.prefetch(p, query, tcp, client, string(kb))
@@ -327,7 +327,7 @@ func (f *DNSFrontend) resolveRaw(query []byte, tcp bool, client netip.Addr, qi *
 				return resp
 			}
 			if r == nil {
-				if resp := c.getAdded(query, qi, tcp); resp != nil { // an answer added by hand (cacheadd.go)
+				if resp := c.getAdded(query, qi, tcp, client); resp != nil { // an answer added by hand (cacheadd.go)
 					f.cacheServed(p, c, resp)
 					return resp
 				}
@@ -340,7 +340,7 @@ func (f *DNSFrontend) resolveRaw(query []byte, tcp bool, client netip.Addr, qi *
 				case <-call.done:
 				case <-f.ctx.Done():
 				}
-				if r := c.getBytes(kb, query, qi.nameEnd+4); r != nil { // served from the leader's answer: a hit
+				if r := c.getBytes(kb, query, qi.nameEnd+4, client); r != nil { // served from the leader's answer: a hit
 					f.cacheServed(p, c, r)
 					return r
 				}
@@ -383,6 +383,7 @@ func (f *DNSFrontend) resolveRaw(query []byte, tcp bool, client netip.Addr, qi *
 		}
 		if rc >= 0 {
 			p.Cache.putFail(ckey, ErrorResponse(query, rc), time.Duration(p.Cfg.FailureCacheSeconds)*time.Second)
+			p.Cache.noteAsked(ckey, client)
 		}
 	}
 	if leader {
@@ -393,6 +394,7 @@ func (f *DNSFrontend) resolveRaw(query []byte, tcp bool, client netip.Addr, qi *
 	}
 	if err == nil && cacheable {
 		p.Cache.Put(ckey, resp)
+		p.Cache.noteAsked(ckey, client)
 	}
 	if err != nil {
 		if f.ctx.Err() == nil {

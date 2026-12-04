@@ -74,6 +74,7 @@ type cacheEntry struct {
 	hits    atomic.Uint32
 	pf      atomic.Bool
 	pfAfter atomic.Int64
+	asker   atomic.Pointer[cacheAsker] // the client that last asked for it (lastasked.go)
 }
 
 // cacheShard is one slice of the cache with its own lock and its own LRU order.  At 100k queries a second one
@@ -393,27 +394,27 @@ func optionsOnly(rdata []byte, codes ...uint16) bool {
 
 // get returns the cached answer for the query, with its ID, question and TTLs made right, or nil.
 func (c *RespCache) Get(key string, q []byte) []byte {
-	out, _ := c.lookup(c.shardFor(key), key, nil, q, -1, false)
+	out, _ := c.lookup(c.shardFor(key), key, nil, q, -1, false, netip.Addr{})
 	return out
 }
 
 // getBytes is get for a key held as bytes, so that a hit allocates no key.  qEnd is the offset just after the
 // question in q, when the caller has it already (-1 to work it out).
-func (c *RespCache) getBytes(key, q []byte, qEnd int) []byte {
-	out, _ := c.lookup(c.shardForBytes(key), "", key, q, qEnd, false)
+func (c *RespCache) getBytes(key, q []byte, qEnd int, client netip.Addr) []byte {
+	out, _ := c.lookup(c.shardForBytes(key), "", key, q, qEnd, false, client)
 	return out
 }
 
 // getBytesPF is getBytes that also says whether the answer is one to refresh in the background now (prefetch is on, the
 // answer is popular and about to expire, and no refresh of it is on its way).  The caller then must call endPrefetch.
 // canPF is false for a query whose answer cannot be refreshed from the pool alone.
-func (c *RespCache) getBytesPF(key, q []byte, qEnd int, canPF bool) (out []byte, pf bool) {
-	return c.lookup(c.shardForBytes(key), "", key, q, qEnd, canPF)
+func (c *RespCache) getBytesPF(key, q []byte, qEnd int, canPF bool, client netip.Addr) (out []byte, pf bool) {
+	return c.lookup(c.shardForBytes(key), "", key, q, qEnd, canPF, client)
 }
 
 // lookup finds the key (kb when it is held as bytes, else key) in sh under the read lock; only an expired entry or
 // an LRU bump takes the write lock.
-func (c *RespCache) lookup(sh *cacheShard, key string, kb, q []byte, qEnd int, canPF bool) ([]byte, bool) {
+func (c *RespCache) lookup(sh *cacheShard, key string, kb, q []byte, qEnd int, canPF bool, client netip.Addr) ([]byte, bool) {
 	now := c.now()
 	sh.mu.RLock()
 	var e *cacheEntry
@@ -456,6 +457,9 @@ func (c *RespCache) lookup(sh *cacheShard, key string, kb, q []byte, qEnd int, c
 		sh.mu.RUnlock()
 	}
 	out := c.finish(e, age, q, qEnd)
+	if out != nil {
+		e.asked(client, now.UnixNano())
+	}
 	if out == nil && pf {
 		e.pf.Store(false)
 		pf = false
@@ -589,6 +593,7 @@ func (c *RespCache) store(key string, resp []byte, age time.Duration, fromPeer b
 		return true
 	}
 	if old := sh.m[key]; old != nil {
+		e.asker.Store(old.asker.Load()) // a refresh keeps who last asked
 		sh.drop(old)
 	}
 	e.elem = sh.lru.PushFront(e)

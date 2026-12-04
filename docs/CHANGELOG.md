@@ -1,5 +1,20 @@
 # Changelog
 
+## [v689] - 2026-12-04 — Operate ▸ DNS Cache: who last asked
+
+### Added
+
+- Opening a cached answer shows **last asked by** the client's address, its name when one is known, and how long ago. `--cache-show` shows the same.
+- Each node remembers only the latest client of each answer, in memory: not saved, not copied to another node, gone when the answer expires or is evicted. A background refresh keeps it. A very busy answer is updated at most ten times a second.
+
+### Verified
+
+`gofmt -l`, `go vet`, `go test -race` (all packages pass; in the plain run `TestUpdateBelowApexUsesAuthoritySOA` failed once on a port already in use), cross-builds for amd64, arm64, arm, 386 and riscv64, `node --check`. A live node with a stub server: the line follows the client that asked (a miss, a loopback hit, an added answer), on `--cache-show` and in headless Chromium. Hit benchmark on 2 CPUs: with and without recording within noise of each other.
+
+### Not verified
+
+Real load, many CPUs, DoT and DoH clients, a name from real reverse DNS, and a cluster (the line comes from the node being looked at, through the same relay as the rest of the page).
+
 ## [v688] - 2026-12-04 — Operate ▸ DNS Cache: right-click ▸ Add
 
 ### Added

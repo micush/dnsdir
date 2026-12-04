@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/binary"
+	"net/netip"
 	"testing"
 	"time"
 )
@@ -119,26 +120,26 @@ func TestPrefetchRetryPause(t *testing.T) {
 	key := string(kb)
 	c.Put(key, reply(q, 0, 1)) // TTL 60
 	end := qi.nameEnd + 4
-	if r, pf := c.getBytesPF(kb, q, end, true); r == nil || pf {
+	if r, pf := c.getBytesPF(kb, q, end, true, netip.Addr{}); r == nil || pf {
 		t.Fatalf("fresh: %v %v", r != nil, pf)
 	}
 	clock = clock.Add(40 * time.Second) // 20 s left of 60: under 40 %
-	if _, pf := c.getBytesPF(kb, q, end, false); pf {
+	if _, pf := c.getBytesPF(kb, q, end, false, netip.Addr{}); pf {
 		t.Fatal("a query that cannot be refreshed was offered for it")
 	}
-	if _, pf := c.getBytesPF(kb, q, end, true); !pf {
+	if _, pf := c.getBytesPF(kb, q, end, true, netip.Addr{}); !pf {
 		t.Fatal("should refresh now")
 	}
-	if _, pf := c.getBytesPF(kb, q, end, true); pf {
+	if _, pf := c.getBytesPF(kb, q, end, true, netip.Addr{}); pf {
 		t.Fatal("a refresh is on its way: not twice")
 	}
 	c.endPrefetch(key, false)
 	clock = clock.Add(5 * time.Second)
-	if _, pf := c.getBytesPF(kb, q, end, true); pf {
+	if _, pf := c.getBytesPF(kb, q, end, true, netip.Addr{}); pf {
 		t.Fatal("retried within the pause")
 	}
 	clock = clock.Add(6 * time.Second) // 11 s after the failure, the entry has 9 s left
-	if _, pf := c.getBytesPF(kb, q, end, true); !pf {
+	if _, pf := c.getBytesPF(kb, q, end, true, netip.Addr{}); !pf {
 		t.Fatal("not retried after the pause")
 	}
 }

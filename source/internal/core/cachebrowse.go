@@ -71,6 +71,9 @@ type CacheRecord struct {
 }
 
 type CacheDetail struct {
+	AskedBy   string `json:"asked_by,omitempty"`   // the client that last asked (lastasked.go)
+	AskedName string `json:"asked_name,omitempty"` // its name, when one is known
+	AskedAgo  int    `json:"asked_ago"`            // seconds since it asked
 	CacheItem
 	Records []CacheRecord `json:"records"`
 }
@@ -304,6 +307,10 @@ func (c *RespCache) Detail(id string) (CacheDetail, bool) {
 		return CacheDetail{}, false
 	}
 	d := CacheDetail{CacheItem: cacheItem(e, age), Records: cacheRecords(e.msg, uint32(age/time.Second))}
+	if a := e.asker.Load(); a != nil {
+		d.AskedBy = a.addr.Unmap().String()
+		d.AskedAgo = max(0, int((c.now().UnixNano()-a.at.Load())/int64(time.Second)))
+	}
 	return d, true
 }
 
@@ -553,6 +560,9 @@ func (s *Supervisor) CacheEntry(pool int, id string) (CacheDetail, error) {
 	d, ok := c.Detail(id)
 	if !ok {
 		return CacheDetail{}, errors.New("that answer is no longer in the cache")
+	}
+	if d.AskedBy != "" {
+		d.AskedName = Qstats.NameFor(d.AskedBy, time.Second)
 	}
 	return d, nil
 }

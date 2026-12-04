@@ -127,7 +127,7 @@ func TestCacheHitAllocatesNoKey(t *testing.T) {
 	}
 	c.Put(string(key), mkResp(q, 0, [][]byte{aRR("alloc.example", 300)}, nil, nil))
 	qEnd := qi.nameEnd + 4
-	if c.getBytes(key, q, qEnd) == nil {
+	if c.getBytes(key, q, qEnd, netip.Addr{}) == nil {
 		t.Fatal("miss")
 	}
 	keyAllocs := testing.AllocsPerRun(200, func() {
@@ -142,7 +142,7 @@ func TestCacheHitAllocatesNoKey(t *testing.T) {
 		t.Fatalf("building the key allocates %v times", keyAllocs)
 	}
 	// the lookup itself costs only the copy of the answer
-	if a := testing.AllocsPerRun(200, func() { _ = c.getBytes(key, q, qEnd) }); a > 1 {
+	if a := testing.AllocsPerRun(200, func() { _ = c.getBytes(key, q, qEnd, netip.Addr{}) }); a > 1 {
 		t.Fatalf("a hit allocates %v times, want 1 (the answer)", a)
 	}
 }
@@ -419,7 +419,7 @@ func BenchmarkCacheHit(b *testing.B) {
 			parseQuestion(q, &qi)
 			var kb [384]byte
 			key, _ := c.keyBytes(kb[:0], q, &qi, false, netip.Addr{}, false, 24, 56)
-			_ = c.getBytes(key, q, qi.nameEnd+4)
+			_ = c.getBytes(key, q, qi.nameEnd+4, netip.Addr{})
 		}
 	})
 }
@@ -445,7 +445,7 @@ func BenchmarkCacheHitParallel(b *testing.B) {
 			parseQuestion(q, &qi)
 			var kb [384]byte
 			key, _ := c.keyBytes(kb[:0], q, &qi, false, netip.Addr{}, false, 24, 56)
-			if c.getBytes(key, q, qi.nameEnd+4) == nil {
+			if c.getBytes(key, q, qi.nameEnd+4, netip.Addr{}) == nil {
 				b.Error("miss")
 				return
 			}

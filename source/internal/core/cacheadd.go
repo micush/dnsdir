@@ -40,7 +40,7 @@ func addedKey(dst []byte, qi *qinfo, qclass uint16) []byte {
 
 // getAdded answers a cacheable query (one keyBytes accepted) that missed under its own key from an added answer, or
 // returns nil.  It costs one flag test on a cache nothing was ever added to.
-func (c *RespCache) getAdded(q []byte, qi *qinfo, tcp bool) []byte {
+func (c *RespCache) getAdded(q []byte, qi *qinfo, tcp bool, client netip.Addr) []byte {
 	if !c.added.Load() || q[2]&0x01 == 0 || q[3]&0x10 != 0 { // RD clear, or CD set
 		return nil
 	}
@@ -51,7 +51,7 @@ func (c *RespCache) getAdded(q []byte, qi *qinfo, tcp bool) []byte {
 	qEnd := qi.nameEnd + 4
 	var kb [320]byte
 	k := addedKey(kb[:0], qi, binary.BigEndian.Uint16(q[qEnd-2:]))
-	out, _ := c.lookup(c.shardForBytes(k), "", k, q, qEnd, false)
+	out, _ := c.lookup(c.shardForBytes(k), "", k, q, qEnd, false, netip.Addr{})
 	if out == nil {
 		return nil
 	}
@@ -71,6 +71,7 @@ func (c *RespCache) getAdded(q []byte, qi *qinfo, tcp bool) []byte {
 			return nil
 		}
 	}
+	c.noteAsked(string(k), client)
 	return out
 }
 

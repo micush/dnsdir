@@ -209,6 +209,8 @@ VIEWS.opdns = (() => {
     nameEl.focus();
   }
 
+  const ago = (s) => s < 60 ? s + " s" : s < 3600 ? Math.floor(s / 60) + " min" : s < 86400 ? Math.floor(s / 3600) + " h" : Math.floor(s / 86400) + " d";
+
   // what an open answer shows under itself: its records, then how it is kept
   async function loadAnswer(key, pool, id) {
     try {
@@ -216,6 +218,7 @@ VIEWS.opdns = (() => {
       const lines = d.records.map((r) => (r.section === "answer" ? "" : r.section + "  ") + r.name + "  " + r.ttl + "  " + r.type + "  " + r.data);
       if (!lines.length) lines.push(d.failure ? "remembered failure, no records" : "no records");
       lines.push([d.rcode, "expires in " + d.expires + " s of " + d.life, d.bytes + " B", d.subnet, d.added ? "any client" : ""].filter(Boolean).join(" · "));
+      if (d.asked_by) lines.push("last asked by " + d.asked_by + (d.asked_name ? " (" + d.asked_name + ")" : "") + " · " + ago(d.asked_ago) + " ago");
       details[key] = lines;
     } catch (e) { details[key] = [e.message]; }
   }

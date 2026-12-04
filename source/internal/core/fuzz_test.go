@@ -69,8 +69,8 @@ func FuzzDNSParsers(f *testing.F) {
 			var kb [384]byte
 			if k, ok := c.keyBytes(kb[:0], a, &qi2, tcp, cl, true, 24, 56); ok {
 				c.Put(string(k), b)
-				c.getBytes(k, a, qi2.nameEnd+4)
-				c.getBytes(k, a, -1)
+				c.getBytes(k, a, qi2.nameEnd+4, netip.Addr{})
+				c.getBytes(k, a, -1, netip.Addr{})
 			}
 		}
 		c.prepare(a)

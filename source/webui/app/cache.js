@@ -4,7 +4,7 @@
 VIEWS.opdns = (() => {
   const STEP = 200, MAX = 5000;
   let treeEl, details, noteEl, errEl, findEl;
-  let pools, lists, open, limits, items, order, selected, anchor, find, drawn, seq = 0;
+  let pools, lists, open, limits, items, order, selected, anchor, find, drawn, rootOpen, seq = 0;
 
   const readOnly = () => !!(state.session && state.session.read_only);
   const num = (n) => Number(n).toLocaleString();
@@ -40,7 +40,10 @@ VIEWS.opdns = (() => {
           if (mine === seq && open.has(folderKey(pool, f.dir))) await walk(pool, f.dir);
         }
       };
-      for (const pl of pools) if (pools.length === 1 || open.has("p:" + pl.pool)) await walk(pl.pool, "");
+      for (const pl of pools) {
+        if (pools.length === 1 || open.has("p:" + pl.pool)) await walk(pl.pool, "");
+        else await load(pl.pool, ""); // for its count
+      }
     } catch (e) { if (mine === seq) fail(e); }
     if (mine !== seq) return;
     drawn = true;
@@ -72,12 +75,16 @@ VIEWS.opdns = (() => {
       }
       if (l.more_entries) more(l.more_entries, "e");
     };
-    if (pools.length === 1) walk(pools[0].pool, "", 0, null);
-    else for (const p of pools) {
-      const key = "p:" + p.pool, l = lists[folderKey(p.pool, "")];
-      const count = l && find ? l.folders.reduce((a, f) => a + f.count, l.entries.length) : p.entries;
-      add({ key, kind: "pool", pool: p.pool, label: p.label, name: p.label, count, depth: 0, parent: null, open: open.has(key) });
-      if (open.has(key)) walk(p.pool, "", 1, key);
+    if (pools.length) {
+      // the root of the tree, "." : everything this node has cached
+      const total = (p) => (lists[folderKey(p.pool, "")] || {}).total || 0;
+      add({ key: "root", kind: "root", pool: pools[0].pool, label: ".", name: ".", count: pools.reduce((a, p) => a + total(p), 0), depth: 0, parent: null, open: rootOpen });
+      if (rootOpen && pools.length === 1) walk(pools[0].pool, "", 1, "root");
+      else if (rootOpen) for (const p of pools) {
+        const key = "p:" + p.pool;
+        add({ key, kind: "pool", pool: p.pool, label: p.label, name: p.label, count: total(p), depth: 1, parent: "root", open: open.has(key) });
+        if (open.has(key)) walk(p.pool, "", 2, key);
+      }
     }
     order = out.filter((r) => r.kind !== "more" && r.kind !== "info").map((r) => r.key);
     return out;
@@ -90,6 +97,7 @@ VIEWS.opdns = (() => {
   });
 
   async function toggleOpen(it) {
+    if (it.kind === "root") { rootOpen = !rootOpen; draw(); return; }
     if (open.has(it.key)) { open.delete(it.key); draw(); return; }
     open.add(it.key);
     if (it.kind === "entry") { await loadAnswer(it.key, it.pool, it.id); draw(); return; }
@@ -158,7 +166,8 @@ VIEWS.opdns = (() => {
     if (!drawn) return;
     const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : null;
     const list = rows();
-    clear(treeEl).append(...(list.length ? list.map(rowButton) : [h("div", { class: "empty" }, !pools.length ? "The cache is off" : find ? "No match" : "Nothing cached")]));
+    const empty = !pools.length ? "The cache is off" : rootOpen && !items.get("root").count ? (find ? "No match" : "Nothing cached") : "";
+    clear(treeEl).append(...list.map(rowButton), ...(empty ? [h("div", { class: "empty" }, empty)] : []));
     if (focused) for (const b of treeEl.children) if (b.dataset.key === focused) b.focus();
   }
 
@@ -169,7 +178,7 @@ VIEWS.opdns = (() => {
     if (readOnly() || !pools || !pools.length) return;
     errEl.textContent = "";
     const pool = at ? at.pool : pools[0].pool;
-    const start = !at || at.kind === "pool" ? "" : at.kind === "folder" ? at.name : at.entry.name;
+    const start = !at || at.kind === "pool" || at.kind === "root" ? "" : at.kind === "folder" ? at.name : at.entry.name;
     const d = h("dialog", { class: "cv-dialog", "aria-label": "Add to the cache" });
     const close = () => { try { d.close(); } catch (_) { /* closed */ } d.remove(); };
     d.addEventListener("close", () => d.remove());
@@ -229,7 +238,7 @@ VIEWS.opdns = (() => {
     if (!c.length) return;
     errEl.textContent = "";
     const shown = find; // what was listed is what gets deleted
-    const targets = c.map((i) => (i.kind === "entry" ? { pool: i.pool, id: i.id } : i.kind === "pool" ? { pool: i.pool, all: true, find: shown } : { pool: i.pool, dir: i.dir, find: shown }));
+    const targets = c.map((i) => (i.kind === "root" ? { pool: -1, all: true, find: shown } : i.kind === "entry" ? { pool: i.pool, id: i.id } : i.kind === "pool" ? { pool: i.pool, all: true, find: shown } : { pool: i.pool, dir: i.dir, find: shown }));
     const d = h("dialog", { class: "cv-dialog", "aria-label": "Delete from the cache" });
     const close = () => { try { d.close(); } catch (_) { /* closed */ } d.remove(); };
     d.addEventListener("close", () => d.remove());
@@ -261,7 +270,7 @@ VIEWS.opdns = (() => {
 
   return {
     mount(main) {
-      pools = []; lists = {}; details = {}; limits = {}; open = new Set(); items = new Map(); order = []; selected = new Set(); anchor = null; find = ""; drawn = false;
+      pools = []; lists = {}; details = {}; limits = {}; open = new Set(); items = new Map(); order = []; selected = new Set(); anchor = null; find = ""; drawn = false; rootOpen = true;
       let wait = null;
       findEl = h("input", { type: "search", class: "cfind", placeholder: "Filter", "aria-label": "Filter", autocomplete: "off", spellcheck: "false",
         oninput: () => { clearTimeout(wait); wait = setTimeout(() => { if (findEl.value.trim() === find) return; find = findEl.value.trim(); selected.clear(); noteEl.textContent = ""; reload(); }, 400); } });

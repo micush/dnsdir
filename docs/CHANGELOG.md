@@ -1,5 +1,23 @@
 # Changelog
 
+## [v691] - 2026-12-04 — Operate ▸ DNS Cache: the root "." and policy answers filed right
+
+### Added
+
+- **Operate ▸ DNS Cache**: the tree starts with **.**. Right-click ▸ **Delete** on it clears the whole cache (every pool; **All Nodes** or one node). With something in **Filter**, only the matching names.
+
+### Fixed
+
+- Answers fetched through a policy rule's servers were filed under made-up folders such as `com|1` and `com|28`. They are now under their own names, and deleting a domain includes them.
+
+### Verified
+
+`gofmt -l`, `go vet`, `go test`, `go test -race`, cross-builds for amd64, arm64, arm, 386 and riscv64, `node --check`. A live node with a stub server and headless Chromium: **.** is the top row, closes and opens, and Delete on it empties the cache. The policy-key fix is covered by a unit test.
+
+### Not verified
+
+A node with several pools in the browser, **All Nodes** from **.** on a cluster, and a live policy row.
+
 ## [v690] - 2026-12-04 — upgrades no longer need a reboot when the Go toolchain gets killed
 
 - A node could fail an update with "go build failed: signal: terminated" a few seconds into the build (seen with the snap-packaged Go) and keep failing until rebooted. The updater now retries the build up to 3 times when the toolchain dies from a signal; real compile errors and the timeout still fail at once.

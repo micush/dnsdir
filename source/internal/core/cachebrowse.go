@@ -85,6 +85,7 @@ type CacheListing struct {
 	Entries     []CacheItem   `json:"entries"`
 	MoreFolders int           `json:"more_folders"`
 	MoreEntries int           `json:"more_entries"`
+	Total       int           `json:"total"` // answers for dir and below that match, shown or not
 }
 
 // CacheTarget is one thing to delete: an entry (ID), a folder and everything under it (Dir), or a whole pool (All).
@@ -136,10 +137,18 @@ func printable(s string) string {
 	return b.String()
 }
 
+// plainKey is a key without the "|@tag" that keeps the answers of a policy row's servers apart (dnsfront.go).
+func plainKey(key string) string {
+	if j := strings.LastIndexByte(key, '|'); j >= 0 && j+1 < len(key) && key[j+1] == '@' {
+		return key[:j]
+	}
+	return key
+}
+
 // splitCacheKey takes a key (see keyBytes) apart from the right: the name may itself hold a '|'.
 func splitCacheKey(key string) (name string, qtype, flags, size int, subnet string, ok bool) {
 	var f [5]string
-	rest := key
+	rest := plainKey(key)
 	for i := 4; i >= 0; i-- {
 		j := strings.LastIndexByte(rest, '|')
 		if j < 0 {
@@ -155,6 +164,7 @@ func splitCacheKey(key string) (name string, qtype, flags, size int, subnet stri
 
 // keyName is the name part of a key, without taking the rest apart.
 func keyName(key string) string {
+	key = plainKey(key)
 	j := len(key)
 	for i := 0; i < 5; i++ {
 		if j = strings.LastIndexByte(key[:j], '|'); j < 0 {
@@ -259,7 +269,10 @@ func (c *RespCache) List(dir, find string, limit int) (CacheListing, error) {
 			f.fail++
 		}
 	})
-	out := CacheListing{Dir: dir, Folders: []CacheFolder{}, Entries: []CacheItem{}}
+	out := CacheListing{Dir: dir, Folders: []CacheFolder{}, Entries: []CacheItem{}, Total: len(here)}
+	for _, f := range folders {
+		out.Total += f.n
+	}
 	labels := make([]string, 0, len(folders))
 	for l := range folders {
 		labels = append(labels, l)

@@ -181,3 +181,29 @@ func TestCacheRemoveWithFind(t *testing.T) {
 		t.Fatalf("pool with find: %d, %d left", n, c.Len())
 	}
 }
+
+// a policy row's answers are kept under a key that ends in "|@tag": they belong under their own name
+func TestCacheKeyOfPolicyRow(t *testing.T) {
+	for _, tag := range []string{"10.0.0.1", "pool=>other.example", "10.0.0.1,10.0.0.2"} {
+		key := "www.example.com|28|1|17|1232|10.1.2.0/24|@" + tag
+		if n := keyName(key); n != "www.example.com" {
+			t.Fatalf("%s: name %q", tag, n)
+		}
+		n, qt, flags, size, subnet, ok := splitCacheKey(key)
+		if !ok || n != "www.example.com" || qt != 28 || flags != 17 || size != 1232 || subnet != "10.1.2.0/24" {
+			t.Fatal(n, qt, flags, size, subnet, ok)
+		}
+	}
+	c := newRespCache(100, 3600)
+	q := cacheQuery("www.example.com", 1, withOPT(1232, false))
+	resp := mkResp(q, 0, [][]byte{aRR("www.example.com", 300)}, nil, nil)
+	c.Put("www.example.com|1|1|1|0|", resp)
+	c.Put("www.example.com|1|1|1|0||@10.0.0.1", resp)
+	l, err := c.List(CacheDir(""), "", 0)
+	if err != nil || l.Total != 2 || len(l.Folders) != 1 || l.Folders[0].Label != "com" || l.Folders[0].Count != 2 {
+		t.Fatalf("%+v %v", l, err)
+	}
+	if n := c.Remove([]CacheTarget{{Dir: CacheDir("example.com")}}); n != 2 {
+		t.Fatal("deleted", n)
+	}
+}

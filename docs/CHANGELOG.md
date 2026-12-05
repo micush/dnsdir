@@ -1,5 +1,19 @@
 # Changelog
 
+## [v692] - 2026-12-05 — Operate ▸ DNS Cache: counts that add up
+
+### Fixed
+
+- A folder could show more answers than the folder holding it. Opening a folder counted only that folder, and its parents kept the numbers from when the page loaded. Opening a folder now recounts everything that shows.
+
+### Verified
+
+`node --check`, `go test`. Headless Chromium on a live node: reproduced a child folder counting 12 under a parent counting 2, and with the fix parent and child agree on open and reopen; clearing from **.** still works.
+
+### Not verified
+
+A very large cache: each open now counts every open folder again, one pass over the cache for each. Under live traffic the numbers are read moments apart.
+
 ## [v691] - 2026-12-04 — Operate ▸ DNS Cache: the root "." and policy answers filed right
 
 ### Added

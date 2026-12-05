@@ -15,35 +15,35 @@ VIEWS.opdns = (() => {
   const call = async (path) => (await api("GET", path)).data;
 
   // the listing of one folder ("" is the top of a pool)
-  async function load(pool, dir) {
+  async function load(pool, dir, into) {
     const key = folderKey(pool, dir);
-    lists[key] = await call("/api/cache/list?" + q({ pool, dir, find, max: limits[key] || STEP }));
+    into[key] = await call("/api/cache/list?" + q({ pool, dir, find, max: limits[key] || STEP }));
   }
 
-  // asks again for the pools and every open folder; what is gone leaves the tree and the selection
+  // asks again for the pools and every open folder, so that all the counts that show are of the same moment; what is
+  // gone leaves the tree and the selection.  The old tree stays up until the new one is complete.
   async function reload() {
     const mine = ++seq;
     errEl.textContent = "";
     try {
       const p = (await call("/api/cache/list")).pools;
       if (mine !== seq) return;
-      pools = p;
-      lists = {};
-      details = {};
+      const next = {}, found = {};
       const walk = async (pool, dir) => {
-        await load(pool, dir);
-        for (const e of lists[folderKey(pool, dir)].entries) {
+        await load(pool, dir, next);
+        for (const e of next[folderKey(pool, dir)].entries) {
           const key = "e:" + pool + ":" + e.id;
-          if (mine === seq && open.has(key)) await loadAnswer(key, pool, e.id);
+          if (mine === seq && open.has(key)) await loadAnswer(key, pool, e.id, found);
         }
-        for (const f of lists[folderKey(pool, dir)].folders) {
+        for (const f of next[folderKey(pool, dir)].folders) {
           if (mine === seq && open.has(folderKey(pool, f.dir))) await walk(pool, f.dir);
         }
       };
-      for (const pl of pools) {
-        if (pools.length === 1 || open.has("p:" + pl.pool)) await walk(pl.pool, "");
-        else await load(pl.pool, ""); // for its count
+      for (const pl of p) {
+        if (p.length === 1 || open.has("p:" + pl.pool)) await walk(pl.pool, "");
+        else await load(pl.pool, "", next); // for its count
       }
+      if (mine === seq) { pools = p; lists = next; details = found; }
     } catch (e) { if (mine === seq) fail(e); }
     if (mine !== seq) return;
     drawn = true;
@@ -97,13 +97,11 @@ VIEWS.opdns = (() => {
   });
 
   async function toggleOpen(it) {
-    if (it.kind === "root") { rootOpen = !rootOpen; draw(); return; }
-    if (open.has(it.key)) { open.delete(it.key); draw(); return; }
-    open.add(it.key);
-    if (it.kind === "entry") { await loadAnswer(it.key, it.pool, it.id); draw(); return; }
-    const dir = it.kind === "pool" ? "" : it.dir;
-    try { if (!lists[folderKey(it.pool, dir)] || it.kind === "pool") await load(it.pool, dir); } catch (e) { fail(e); }
+    const was = it.kind === "root" ? rootOpen : open.has(it.key);
+    if (it.kind === "root") rootOpen = !was; else if (was) open.delete(it.key); else open.add(it.key);
     draw();
+    if (was) return;
+    if (it.kind === "entry") { await loadAnswer(it.key, it.pool, it.id, details); draw(); } else await reload();
   }
 
   function toggleSelect(it) {
@@ -147,7 +145,7 @@ VIEWS.opdns = (() => {
     if (it.kind === "more") {
       const key = folderKey(it.pool, it.dir), at = limits[key] || STEP;
       const b = h("button", { type: "button", class: "ctree-row muted", disabled: at >= MAX, title: at >= MAX ? "Use Filter to narrow the list" : null,
-        onclick: async () => { limits[key] = Math.min(MAX, at + STEP); try { await load(it.pool, it.dir); } catch (e) { fail(e); } draw(); } },
+        onclick: async () => { limits[key] = Math.min(MAX, at + STEP); await reload(); } },
         h("span", { class: "ctree-caret" }), h("span", { class: "ctree-name" }, num(it.left) + " more…"));
       b.style.paddingLeft = 0.5 + it.depth * 1.1 + "rem";
       return b;
@@ -221,15 +219,15 @@ VIEWS.opdns = (() => {
   const ago = (s) => s < 60 ? s + " s" : s < 3600 ? Math.floor(s / 60) + " min" : s < 86400 ? Math.floor(s / 3600) + " h" : Math.floor(s / 86400) + " d";
 
   // what an open answer shows under itself: its records, then how it is kept
-  async function loadAnswer(key, pool, id) {
+  async function loadAnswer(key, pool, id, into) {
     try {
       const d = await call("/api/cache/entry?" + q({ pool, id_key: id }));
       const lines = d.records.map((r) => (r.section === "answer" ? "" : r.section + "  ") + r.name + "  " + r.ttl + "  " + r.type + "  " + r.data);
       if (!lines.length) lines.push(d.failure ? "remembered failure, no records" : "no records");
       lines.push([d.rcode, "expires in " + d.expires + " s of " + d.life, d.bytes + " B", d.subnet, d.added ? "any client" : ""].filter(Boolean).join(" · "));
       if (d.asked_by) lines.push("last asked by " + d.asked_by + (d.asked_name ? " (" + d.asked_name + ")" : "") + " · " + ago(d.asked_ago) + " ago");
-      details[key] = lines;
-    } catch (e) { details[key] = [e.message]; }
+      into[key] = lines;
+    } catch (e) { into[key] = [e.message]; }
   }
 
   function askDelete() {

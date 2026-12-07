@@ -1,5 +1,17 @@
 # Changelog
 
+## [v693] - 2026-12-07 — CodeQL alerts: key-file path and record-type conversion
+
+### Changed
+- A TSIG key-file path with `..` anywhere in it (or a NUL) is refused, when the setting is saved and when the key is read (alert #10). A node whose key setting is such a path must be given the path without `..`.
+- The record type in a cache key is read as a 16-bit number, not as an int that was then cut to 16 bits (alert #11). Keys are made from 16-bit types, so nothing shown changes.
+
+### Verified
+- `gofmt -l .`, `go build`, `go vet ./...`, `go test -race -count=1 ./...`, `CGO_ENABLED=0` vet and test, cross-compiles for linux amd64, arm64, arm, 386 and riscv64 (cgo off, so the PAM stub). New tests for the key-file path and the record type.
+
+### Not verified
+- CodeQL was not run here: whether GitHub closes alerts #10 and #11 on the next scan is not confirmed.
+
 ## [v692] - 2026-12-05 — Operate ▸ DNS Cache: counts that add up
 
 ### Fixed

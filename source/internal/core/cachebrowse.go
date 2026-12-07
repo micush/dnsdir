@@ -146,7 +146,7 @@ func plainKey(key string) string {
 }
 
 // splitCacheKey takes a key (see keyBytes) apart from the right: the name may itself hold a '|'.
-func splitCacheKey(key string) (name string, qtype, flags, size int, subnet string, ok bool) {
+func splitCacheKey(key string) (name string, qtype uint16, flags, size int, subnet string, ok bool) {
 	var f [5]string
 	rest := plainKey(key)
 	for i := 4; i >= 0; i-- {
@@ -156,10 +156,10 @@ func splitCacheKey(key string) (name string, qtype, flags, size int, subnet stri
 		}
 		f[i], rest = rest[j+1:], rest[:j]
 	}
-	qtype, e1 := strconv.Atoi(f[0])
+	qt, e1 := strconv.ParseUint(f[0], 10, 16)
 	flags, e2 := strconv.Atoi(f[2])
 	size, e3 := strconv.Atoi(f[3])
-	return rest, qtype, flags, size, f[4], e1 == nil && e2 == nil && e3 == nil
+	return rest, uint16(qt), flags, size, f[4], e1 == nil && e2 == nil && e3 == nil
 }
 
 // keyName is the name part of a key, without taking the rest apart.
@@ -209,7 +209,7 @@ func cacheItem(e *cacheEntry, age time.Duration) CacheItem {
 			fl = append(fl, b.name)
 		}
 	}
-	it := CacheItem{ID: cacheEnc(e.key), Name: printable(name), Type: qtypeName(uint16(qtype)), Transport: "UDP", UDPSize: size,
+	it := CacheItem{ID: cacheEnc(e.key), Name: printable(name), Type: qtypeName(qtype), Transport: "UDP", UDPSize: size,
 		Flags: strings.Join(fl, " "), Subnet: subnet, Failure: e.fail, Expires: int((e.life - age) / time.Second),
 		Life: int(e.life / time.Second), Bytes: len(e.msg)}
 	if flags&32 != 0 {

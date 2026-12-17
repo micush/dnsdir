@@ -44,6 +44,7 @@ type OSPFConfig struct {
 	Dead       int             `json:"dead,omitempty"`      // seconds; 0 = FRR's 40
 	Metric     int             `json:"metric,omitempty"`    // cost of the announced addresses; 0 = FRR's 20; a higher one makes this node the less preferred
 	Interfaces []OSPFInterface `json:"interfaces"`
+	BFDSetting                 // which of OSPFv2 (IPv4) and OSPFv3 (IPv6) run BFD, on every interface
 	// Disabled stops OSPF on this node without forgetting the settings (Operate ▸ Anycast): ospfd and ospf6d go
 	// off and the OSPF sections leave frr.conf, as if the interfaces were cleared.
 	Disabled bool `json:"disabled,omitempty"`
@@ -100,6 +101,9 @@ func ospfArea(s string) (string, error) {
 func (o *OSPFConfig) Validate() error {
 	if o.Interfaces == nil {
 		o.Interfaces = []OSPFInterface{}
+	}
+	if err := o.validateBFD(); err != nil {
+		return fmt.Errorf("ospf: %w", err)
 	}
 	if len(o.Interfaces) == 0 {
 		// Without an interface there is nothing to run, so nothing to disable and no router ID to keep.
@@ -190,7 +194,12 @@ func renderOSPF(o *OSPFConfig) string {
 		if f.Password != "" {
 			s.WriteString(" ip ospf authentication message-digest\n ip ospf message-digest-key 1 md5 " + f.Password + "\n")
 		}
-		s.WriteString(" ip ospf bfd\n ipv6 ospf6 bfd\n") // fast failure detection, always
+		if o.bfdOn("ipv4") {
+			s.WriteString(" ip ospf bfd\n") // fast failure detection, unless turned off for the family
+		}
+		if o.bfdOn("ipv6") {
+			s.WriteString(" ipv6 ospf6 bfd\n")
+		}
 		if f.Disabled {
 			s.WriteString(" ip ospf passive\n ipv6 ospf6 passive\n") // administratively down: kept, no neighbors
 		}

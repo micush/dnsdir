@@ -1,12 +1,21 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 
 	"dnsdir/internal/core"
 )
+
+// decodeAnew replaces the status with the answer.  Decoding into the old one would keep every setting the answer leaves out
+// because it went back to its default, and print what was there before.
+func decodeAnew[T any](r json.RawMessage, st *T) {
+	var fresh T
+	core.Decode(r, &fresh)
+	*st = fresh
+}
 
 // runOSPF is the --ospf family:
 //
@@ -15,6 +24,7 @@ import (
 //	--ospf-interface-add NAME [--ospf-area A] [--ospf-network point-to-point|broadcast] [--ospf-key K]
 //	--ospf-interface-del NAME
 //	--ospf-hello S | --ospf-dead S | --ospf-metric N     timers and the cost of the announced addresses ("-" = default)
+//	--ospf-bfd ipv4|ipv6|both|none              which of OSPFv2 and OSPFv3 run BFD
 //	--ospf-disable | --ospf-enable               stop / restart OSPF on this node, keeping the settings
 //	--ospf-interface-disable NAME | --ospf-interface-enable NAME
 func runOSPF(sock string, f *cliFlags) {
@@ -47,6 +57,12 @@ func runOSPF(sock string, f *cliFlags) {
 		}
 		changed = true
 	}
+	if *f.ospfBFD != "" {
+		if !c.SetBFD(strings.ToLower(*f.ospfBFD)) {
+			core.Fatalf("--ospf-bfd takes ipv4, ipv6, both or none")
+		}
+		changed = true
+	}
 	if *f.ospfIfAdd != "" {
 		nf := core.OSPFInterface{Name: *f.ospfIfAdd, Area: *f.ospfArea, Network: *f.ospfNetwork, Password: *f.ospfKey}
 		c.Interfaces = append(c.Interfaces, nf)
@@ -68,24 +84,24 @@ func runOSPF(sock string, f *cliFlags) {
 		c.Interfaces, changed = kept, true
 	}
 	if changed {
-		core.Decode(core.Op(sock, "ospf.set", c), &st)
+		decodeAnew(core.Op(sock, "ospf.set", c), &st)
 	}
 	switch {
 	case *f.ospfDisable && *f.ospfEnable:
 		core.Fatalf("--ospf-disable and --ospf-enable cannot be used together")
 	case *f.ospfDisable:
-		core.Decode(core.Op(sock, "ospf.operate", core.OSPFOperateArgs{Enabled: false}), &st)
+		decodeAnew(core.Op(sock, "ospf.operate", core.OSPFOperateArgs{Enabled: false}), &st)
 	case *f.ospfEnable:
-		core.Decode(core.Op(sock, "ospf.operate", core.OSPFOperateArgs{Enabled: true}), &st)
+		decodeAnew(core.Op(sock, "ospf.operate", core.OSPFOperateArgs{Enabled: true}), &st)
 	}
 	if *f.ospfIfDisable != "" && *f.ospfIfEnable != "" {
 		core.Fatalf("--ospf-interface-disable and --ospf-interface-enable cannot be used together")
 	}
 	if *f.ospfIfDisable != "" {
-		core.Decode(core.Op(sock, "ospf.operate", core.OSPFOperateArgs{Interface: *f.ospfIfDisable, Enabled: false}), &st)
+		decodeAnew(core.Op(sock, "ospf.operate", core.OSPFOperateArgs{Interface: *f.ospfIfDisable, Enabled: false}), &st)
 	}
 	if *f.ospfIfEnable != "" {
-		core.Decode(core.Op(sock, "ospf.operate", core.OSPFOperateArgs{Interface: *f.ospfIfEnable, Enabled: true}), &st)
+		decodeAnew(core.Op(sock, "ospf.operate", core.OSPFOperateArgs{Interface: *f.ospfIfEnable, Enabled: true}), &st)
 	}
 	printOSPF(st)
 }
@@ -106,7 +122,8 @@ func printOSPF(st core.OSPFStatus) {
 		return
 	}
 	h, d := c.Timers()
-	fmt.Printf("OSPF is on: router id %s, hello %d s, dead %d s, BFD on every interface (OSPFv2 for IPv4, OSPFv3 for IPv6)\n", c.RouterID, h, d)
+	fmt.Printf("OSPF is on: router id %s, hello %d s, dead %d s, %s\n", c.RouterID, h, d,
+		map[string]string{"both": "BFD on every interface (OSPFv2 for IPv4, OSPFv3 for IPv6)", "ipv4": "BFD for OSPFv2 (IPv4) only", "ipv6": "BFD for OSPFv3 (IPv6) only", "none": "BFD off"}[c.BFDChoice()])
 	if c.Metric > 0 {
 		fmt.Printf("  Metric of the announced addresses: %d\n", c.Metric)
 	}

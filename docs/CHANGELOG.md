@@ -1,5 +1,28 @@
 # Changelog
 
+## [v694] - 2026-12-17 — BFD by address family, for BGP and OSPF
+
+### Changed
+- **The BFD list on Configure ▸ Anycast ▸ BGP is IPv4, IPv6, Both or None** (was Yes or No): it picks which neighbors, by
+  their address, get BFD. `--bfd` takes the same words; `yes` and `no` still work. A node set to No stays None, one set to
+  Yes stays Both.
+- **Configure ▸ Anycast ▸ OSPF has a BFD list too: IPv4 (OSPFv2), IPv6 (OSPFv3), Both or None.** BFD was always on; Both is
+  the default. New `--ospf-bfd` takes the same words.
+- A config set to IPv4 or IPv6 (either protocol), or OSPF set to None, is refused by older versions: set Both (BGP: Both or
+  None) before going back.
+
+### Fixed
+- `--bgp` and `--ospf` commands that put a setting back to its default (`--bfd both`, a `-` value) saved it but printed the
+  old value.
+
+### Verified
+- gofmt, build, vet, race tests, vet and tests with cgo off, five cross-compiles, `node --check`.
+- Chromium on a live daemon with real PAM and FRR 8.4.4, started on a config with BGP BFD set to No: each choice on both tabs
+  left just those BFD lines in FRR's running configuration; the CLI and the help panel.
+
+### Not verified
+- With a BGP or OSPF neighbor: no BFD session was brought up.
+
 ## [v693] - 2026-12-07 — CodeQL alerts: key-file path and record-type conversion
 
 ### Changed

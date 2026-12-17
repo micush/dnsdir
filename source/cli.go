@@ -44,7 +44,7 @@ type cliFlags struct {
 	dnsKey, dnsDomain, dnsServer, dnsInterval, dnsTTL, dnsSkip                                                                                                                                                                                                                                     *string
 	syslogServer, syslogProto, syslogFacility, syslogFormat, syslogCA                                                                                                                                                                                                                              *string
 	ospf, ospfDisable, ospfEnable                                                                                                                                                                                                                                                                  *bool
-	ospfRouterID, ospfIfAdd, ospfIfDel, ospfIfDisable, ospfIfEnable, ospfArea, ospfNetwork, ospfKey, ospfHello, ospfDead, ospfMetric                                                                                                                                                               *string
+	ospfRouterID, ospfIfAdd, ospfIfDel, ospfIfDisable, ospfIfEnable, ospfArea, ospfNetwork, ospfKey, ospfHello, ospfDead, ospfMetric, ospfBFD                                                                                                                                                      *string
 	asn, routerID, asPrepend, bfd, nbrAdd, nbrDel, nbrDisable, nbrEnable, remoteAS, descr, passwd, multihop, keepalive, hold                                                                                                                                                                       *string
 	updateUpload, updatePush, updateCancel, updateAuto, updateRepo                                                                                                                                                                                                                                 *string
 	canvas, vmacTest, tshoot, tshootCapture                                                                                                                                                                                                                                                        *bool
@@ -94,7 +94,7 @@ func registerCLIFlags(fs *flag.FlagSet) *cliFlags {
 		syslogServer: s("syslog-server"), syslogProto: s("syslog-protocol"), syslogFacility: s("syslog-facility"), syslogFormat: s("syslog-format"), syslogCA: s("syslog-ca"),
 		ospf: b("ospf"), ospfDisable: b("ospf-disable"), ospfEnable: b("ospf-enable"), ospfRouterID: s("ospf-router-id"), ospfIfAdd: s("ospf-interface-add"), ospfIfDel: s("ospf-interface-del"),
 		ospfIfDisable: s("ospf-interface-disable"), ospfIfEnable: s("ospf-interface-enable"), ospfArea: s("ospf-area"), ospfNetwork: s("ospf-network"), ospfKey: s("ospf-key"),
-		ospfHello: s("ospf-hello"), ospfDead: s("ospf-dead"), ospfMetric: s("ospf-metric"),
+		ospfHello: s("ospf-hello"), ospfDead: s("ospf-dead"), ospfMetric: s("ospf-metric"), ospfBFD: s("ospf-bfd"),
 		passwd:       s("password"),
 		multihop:     s("multihop"),
 		keepalive:    s("keepalive"),
@@ -461,7 +461,7 @@ func (f *cliFlags) run(sock string) bool {
 		*f.bgpDisable || *f.bgpEnable || *f.nbrDisable != "" || *f.nbrEnable != "":
 		runBGP(sock, f)
 	// ── ospf ──
-	case *f.ospf || *f.ospfRouterID != "" || *f.ospfIfAdd != "" || *f.ospfIfDel != "" || *f.ospfHello != "" || *f.ospfDead != "" || *f.ospfMetric != "" ||
+	case *f.ospf || *f.ospfBFD != "" || *f.ospfRouterID != "" || *f.ospfIfAdd != "" || *f.ospfIfDel != "" || *f.ospfHello != "" || *f.ospfDead != "" || *f.ospfMetric != "" ||
 		*f.ospfDisable || *f.ospfEnable || *f.ospfIfDisable != "" || *f.ospfIfEnable != "":
 		runOSPF(sock, f)
 	// ── syslog ──

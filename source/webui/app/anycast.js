@@ -105,6 +105,16 @@ VIEWS.anycast = (() => {
     select(sel);
   }
 
+  // BFD, on both tabs: which address families run it
+  const bfdSelect = (cfg, label) => {
+    const now = cfg.bfd_off ? "none" : cfg.bfd_family || "both";
+    return h("select", { "aria-label": label }, [["ipv4", "IPv4"], ["ipv6", "IPv6"], ["both", "Both"], ["none", "None"]].map(([v, t]) => h("option", { value: v, selected: v === now }, t)));
+  };
+  const setBFD = (next, v) => {
+    delete next.bfd_off; delete next.bfd_family;
+    if (v === "none") next.bfd_off = true; else if (v !== "both") next.bfd_family = v;
+  };
+
   function drawSettings() {
     const asn = h("input", { type: "text", inputmode: "numeric", pattern: "[0-9]*", autocomplete: "off", value: cfg.asn ? String(cfg.asn) : "", placeholder: "64512" });
     const rid = h("input", { type: "text", value: cfg.router_id || "", placeholder: "192.0.2.1 (optional)", spellcheck: "false" });
@@ -112,7 +122,7 @@ VIEWS.anycast = (() => {
     const ka = secs(cfg.keepalive, 3, "Keepalive"), hold = secs(cfg.hold, 9, "Hold time");
     const prepNow = Number(cfg.as_prepend_count) || (cfg.as_prepend ? 3 : 0);   // an older config: on was 3
     const prep = h("select", { "aria-label": "AS Prepend" }, Array.from({ length: 9 }, (_, n) => h("option", { value: String(n), selected: n === prepNow }, n ? String(n) : "0 (off)")));
-    const bfd = h("select", { "aria-label": "BFD" }, h("option", { value: "yes", selected: !cfg.bfd_off }, "Yes"), h("option", { value: "no", selected: !!cfg.bfd_off }, "No"));
+    const bfd = bfdSelect(cfg, "BFD");
     const needAS = () => { rid.disabled = !(Number(asn.value) > 0); };   // a router ID means nothing without an AS
     needAS();
     const commit = () => {
@@ -123,7 +133,7 @@ VIEWS.anycast = (() => {
       next.keepalive = Number(ka.value) || 0; next.hold = Number(hold.value) || 0;
       delete next.as_prepend;
       if (Number(prep.value) > 0) next.as_prepend_count = Number(prep.value); else delete next.as_prepend_count;
-      if (bfd.value === "no") next.bfd_off = true; else delete next.bfd_off;
+      setBFD(next, bfd.value);
       save(next);
     };
     asn.addEventListener("input", needAS);
@@ -214,23 +224,26 @@ VIEWS.anycast = (() => {
     orid = rid;
     const num = (v, d, label) => h("input", { class: "narrow", type: "text", inputmode: "numeric", pattern: "[0-9]*", autocomplete: "off", value: String(v || d), "aria-label": label });
     const hello = num(ocfg.hello, 10, "Hello interval"), dead = num(ocfg.dead, 40, "Dead interval"), metric = num(ocfg.metric, 20, "Metric");
+    const bfd = bfdSelect(ocfg, "OSPF BFD");
     const commit = () => {
-      if (!ocfg.interfaces.length) return; // saved with the first interface (the router ID means nothing without one)
+      if (!ocfg.interfaces.length) { setBFD(ocfg, bfd.value); return; } // saved with the first interface (the router ID means nothing without one)
       const next = clone(ocfg);
       next.router_id = rid.value.trim();
       next.hello = Number(hello.value) || 0; next.dead = Number(dead.value) || 0; next.metric = Number(metric.value) || 0;
       if (next.hello === 10) next.hello = 0;
       if (next.dead === 40) next.dead = 0;
       if (next.metric === 20) next.metric = 0;
+      setBFD(next, bfd.value);
       osave(next);
     };
-    for (const el of [rid, hello, dead, metric]) el.addEventListener("change", commit);
+    for (const el of [rid, hello, dead, metric, bfd]) el.addEventListener("change", commit);
     clear(osettings).append(section("OSPF",
       h("div", { class: "bgprow" },
         h("label", { class: "f" }, h("span", {}, "Router ID"), rid),
         h("label", { class: "f" }, h("span", {}, "Hello interval"), hello),
         h("label", { class: "f" }, h("span", {}, "Dead interval"), dead),
-        h("label", { class: "f" }, h("span", {}, "Metric"), metric))));
+        h("label", { class: "f" }, h("span", {}, "Metric"), metric),
+        h("label", { class: "f" }, h("span", {}, "BFD"), bfd))));
 
     // interfaces
     orows = new Map();

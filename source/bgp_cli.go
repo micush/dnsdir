@@ -46,13 +46,15 @@ func runBGP(sock string, f *cliFlags) {
 		changed = true
 	}
 	if *f.bfd != "" {
-		switch strings.ToLower(*f.bfd) {
+		word := strings.ToLower(*f.bfd)
+		switch word { // yes and no are what earlier versions took
 		case "yes", "on", "true":
-			c.BFDOff = false
+			word = "both"
 		case "no", "off", "false":
-			c.BFDOff = true
-		default:
-			core.Fatalf("--bfd takes yes or no")
+			word = "none"
+		}
+		if !c.SetBFD(word) {
+			core.Fatalf("--bfd takes ipv4, ipv6, both or none")
 		}
 		changed = true
 	}
@@ -121,7 +123,7 @@ func runBGP(sock string, f *cliFlags) {
 	}
 	if changed {
 		st = core.BGPStatus{} // a fresh answer: a field it leaves out (omitempty) must not keep the old value
-		core.Decode(core.Op(sock, "bgp.set", c), &st)
+		decodeAnew(core.Op(sock, "bgp.set", c), &st)
 	}
 	// switching things on and off (Operate ▸ Anycast) is separate from the settings
 	switch {
@@ -129,21 +131,21 @@ func runBGP(sock string, f *cliFlags) {
 		core.Fatalf("--bgp-disable and --bgp-enable cannot be used together")
 	case *f.bgpDisable:
 		st = core.BGPStatus{} // a fresh answer: a field it leaves out (omitempty) must not keep the old value
-		core.Decode(core.Op(sock, "bgp.operate", core.BGPOperateArgs{Enabled: false}), &st)
+		decodeAnew(core.Op(sock, "bgp.operate", core.BGPOperateArgs{Enabled: false}), &st)
 	case *f.bgpEnable:
 		st = core.BGPStatus{} // a fresh answer: a field it leaves out (omitempty) must not keep the old value
-		core.Decode(core.Op(sock, "bgp.operate", core.BGPOperateArgs{Enabled: true}), &st)
+		decodeAnew(core.Op(sock, "bgp.operate", core.BGPOperateArgs{Enabled: true}), &st)
 	}
 	if *f.nbrDisable != "" && *f.nbrEnable != "" {
 		core.Fatalf("--bgp-neighbor-disable and --bgp-neighbor-enable cannot be used together")
 	}
 	if *f.nbrDisable != "" {
 		st = core.BGPStatus{} // a fresh answer: a field it leaves out (omitempty) must not keep the old value
-		core.Decode(core.Op(sock, "bgp.operate", core.BGPOperateArgs{Peer: *f.nbrDisable, Enabled: false}), &st)
+		decodeAnew(core.Op(sock, "bgp.operate", core.BGPOperateArgs{Peer: *f.nbrDisable, Enabled: false}), &st)
 	}
 	if *f.nbrEnable != "" {
 		st = core.BGPStatus{} // a fresh answer: a field it leaves out (omitempty) must not keep the old value
-		core.Decode(core.Op(sock, "bgp.operate", core.BGPOperateArgs{Peer: *f.nbrEnable, Enabled: true}), &st)
+		decodeAnew(core.Op(sock, "bgp.operate", core.BGPOperateArgs{Peer: *f.nbrEnable, Enabled: true}), &st)
 	}
 	printBGP(st)
 }
@@ -164,7 +166,7 @@ func printBGP(st core.BGPStatus) {
 		return
 	}
 	rid := core.OrDefault(c.RouterID, "chosen by FRR")
-	fmt.Printf("BGP is on: AS %d, router id %s, %s\n", c.ASN, rid, map[bool]string{false: "BFD on every neighbor", true: "BFD off"}[c.BFDOff])
+	fmt.Printf("BGP is on: AS %d, router id %s, %s\n", c.ASN, rid, map[string]string{"both": "BFD on every neighbor", "ipv4": "BFD on IPv4 neighbors", "ipv6": "BFD on IPv6 neighbors", "none": "BFD off"}[c.BFDChoice()])
 	if c.ASPrepend > 0 {
 		fmt.Printf("  AS path prepend: %d (the local AS %d that many more times on every announcement)\n", c.ASPrepend, c.ASN)
 	}

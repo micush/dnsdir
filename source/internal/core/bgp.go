@@ -80,10 +80,8 @@ type BGPConfig struct {
 	// announces, so that the routes of nodes that have it are the less preferred ones (a longer path) wherever the rest is equal.
 	// A new key (the old one was a bool); written only when not 0, so a config that does not use it stays readable by older
 	// versions, which refuse keys they do not know.
-	ASPrepend int `json:"as_prepend_count,omitempty"`
-	// BFDOff turns BFD off for every neighbor (no `neighbor … bfd` in frr.conf); BFD is on unless it is set, and the key is
-	// written only then.
-	BFDOff bool `json:"bfd_off,omitempty"`
+	ASPrepend  int `json:"as_prepend_count,omitempty"`
+	BFDSetting     // which neighbors run BFD (`neighbor … bfd` in frr.conf)
 	// LegacyASPrepend is the on/off of earlier versions (on: three times); read into ASPrepend and dropped on the next save.
 	LegacyASPrepend bool `json:"as_prepend,omitempty"`
 	// Disabled stops BGP on this node without forgetting the settings (Operate ▸ Anycast): the BGP section is
@@ -94,6 +92,64 @@ type BGPConfig struct {
 	// ignored (BGP runs when ASN is set, BFD is always on); dropped on the next save.
 	LegacyEnabled bool `json:"enabled,omitempty"`
 	LegacyBFD     bool `json:"bfd,omitempty"`
+}
+
+// BFDSetting is which address families run BFD, for BGP (by the neighbor's address) and for OSPF (OSPFv2 is IPv4, OSPFv3
+// is IPv6).  BFD is on for both unless it is set: BFDOff turns it off, BFDFamily keeps it on for one family only.  Neither
+// key is written otherwise, so a config without a choice stays readable by older versions.
+type BFDSetting struct {
+	BFDOff    bool   `json:"bfd_off,omitempty"`
+	BFDFamily string `json:"bfd_family,omitempty"` // "ipv4" or "ipv6"; empty = both
+}
+
+// BFDChoice is the setting as one word: ipv4, ipv6, both or none.
+func (b *BFDSetting) BFDChoice() string {
+	switch {
+	case b.BFDOff:
+		return "none"
+	case b.BFDFamily != "":
+		return b.BFDFamily
+	}
+	return "both"
+}
+
+// SetBFD takes such a word.
+func (b *BFDSetting) SetBFD(choice string) bool {
+	switch choice {
+	case "both":
+		b.BFDOff, b.BFDFamily = false, ""
+	case "none":
+		b.BFDOff, b.BFDFamily = true, ""
+	case "ipv4", "ipv6":
+		b.BFDOff, b.BFDFamily = false, choice
+	default:
+		return false
+	}
+	return true
+}
+
+// bfdOn says whether the family ("ipv4" or "ipv6") runs BFD.
+func (b *BFDSetting) bfdOn(family string) bool {
+	c := b.BFDChoice()
+	return c == "both" || c == family
+}
+
+// bfdTo says whether the BGP neighbor at this address gets BFD.
+func (b *BFDSetting) bfdTo(peer string) bool {
+	if strings.Contains(peer, ":") {
+		return b.bfdOn("ipv6")
+	}
+	return b.bfdOn("ipv4")
+}
+
+func (b *BFDSetting) validateBFD() error {
+	if b.BFDOff {
+		b.BFDFamily = ""
+	}
+	if f := b.BFDFamily; f != "" && f != "ipv4" && f != "ipv6" {
+		return fmt.Errorf("BFD family %q must be ipv4 or ipv6 (empty = both)", f)
+	}
+	return nil
 }
 
 // Configured reports whether an AS number is set (the prerequisite for everything else).
@@ -125,6 +181,9 @@ func (b *BGPConfig) Validate() error {
 		b.ASPrepend = 3 // what "on" did
 	}
 	b.LegacyASPrepend = false
+	if err := b.validateBFD(); err != nil {
+		return fmt.Errorf("bgp: %w", err)
+	}
 	if b.ASPrepend < 0 || b.ASPrepend > BgpPrependMax {
 		return fmt.Errorf("bgp: AS prepend %d must be 0 (none) to %d", b.ASPrepend, BgpPrependMax)
 	}
@@ -280,8 +339,8 @@ func renderFRRAll(b *BGPConfig, osp *OSPFConfig, v4, v6 []string, hostname strin
 		if n.Password != "" {
 			o.WriteString(fmt.Sprintf(" neighbor %s password %s\n", n.Peer, n.Password))
 		}
-		if !b.BFDOff {
-			o.WriteString(fmt.Sprintf(" neighbor %s bfd\n", n.Peer)) // fast failure detection, unless turned off
+		if b.bfdTo(n.Peer) {
+			o.WriteString(fmt.Sprintf(" neighbor %s bfd\n", n.Peer)) // fast failure detection, unless turned off for its family
 		}
 		if n.Disabled {
 			o.WriteString(fmt.Sprintf(" neighbor %s shutdown\n", n.Peer)) // administratively down: kept, not announced to

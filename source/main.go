@@ -138,19 +138,20 @@ the web GUI):
   BGP (FRR)        --bgp   (this node's settings, announced addresses, neighbor and BFD state)
                    --asn N|off [--router-id A.B.C.D|-]     (BGP runs while an AS is set)
                    [--keepalive S] [--hold S] [--as-prepend 0-8]   (the local AS that many more times on every announcement; 0: none)
-                   [--bfd yes|no]   (BFD to every neighbor; yes unless set)
+                   [--bfd ipv4|ipv6|both|none]   (which neighbors get BFD; both unless set)
                    --bgp-neighbor-add ADDR --remote-as N [--description T] [--password P] [--multihop N]
                    --bgp-neighbor-del ADDR
                    --bgp-disable | --bgp-enable   (stop / restart BGP on this node, settings kept)
                    --bgp-neighbor-disable ADDR | --bgp-neighbor-enable ADDR
-                                                 (per node; dnsdir then owns /etc/frr/frr.conf; BFD is always on)
+                                                 (per node; dnsdir then owns /etc/frr/frr.conf)
   OSPF (FRR)       --ospf   (this node's settings, announced addresses, neighbor state; OSPFv2 and OSPFv3)
                    --ospf-router-id A.B.C.D  [--ospf-hello S] [--ospf-dead S] [--ospf-metric N]   (- = default)
+                   [--ospf-bfd ipv4|ipv6|both|none]   (OSPFv2, OSPFv3 or both run BFD; both unless set)
                    --ospf-interface-add NAME [--ospf-area A] [--ospf-network point-to-point|broadcast] [--ospf-key K]
                    --ospf-interface-del NAME
                    --ospf-disable | --ospf-enable   (stop / restart OSPF on this node, settings kept)
                    --ospf-interface-disable NAME | --ospf-interface-enable NAME
-                                                 (per node; ospfd and ospf6d run only while an interface is set; BFD is always on)
+                                                 (per node; ospfd and ospf6d run only while an interface is set)
   Syslog           --syslog   (forwarding of this node's log to a syslog server: settings and state)
                    --syslog-server HOST[:PORT]  [--syslog-protocol udp|tcp|tls]  [--syslog-facility daemon|local0..local7]
                    [--syslog-format rfc5424|rfc3164]  [--syslog-ca FILE]  [--syslog-tls-insecure]   (- = default / none)

@@ -1,5 +1,23 @@
 # Changelog
 
+## [v695] - 2026-12-24 — Ctrl-click a chevron: all of them
+
+### Added
+- Ctrl-click (⌘-click on a Mac) on a chevron opens or closes all of them: the headings of the sidebar, and the cards and lines of a page that
+  fold. The one clicked says which way. The sidebar then keeps all headings open from page to page, until a heading is clicked without Ctrl.
+- The chevrons of Operate ▸ DNS Cache do the same: folders first, then answers, at most 200 at one time (each is read from the node on its own);
+  the page says when some are still closed. Ctrl-click on a name selects it, as before.
+
+### Verified
+- `gofmt`, `go vet`, `go test -race -count=1 ./...`, `CGO_ENABLED=0` vet and tests; builds for linux/amd64, arm64, arm, 386 and riscv64
+  (cross-builds have no PAM; only the native amd64 build does). `node --check` and ESLint `no-undef` over the scripts.
+- One run in five of the main package under the race detector failed on `TestReadOnlyDoesNotSeeRoutingPasswords`: a race inside the test's own
+  stand-in for FRR (`fakeFRR` in `bgp_test.go` appends to a list from two goroutines). v694 has it too (reproduced there); not changed here.
+- In Chromium with the daemon running and a PAM sign-in: the sidebar, the cards of Configure ▸ Web GUI ▸ Certificates, and the cache with 300 names (stops at 200) and with one (its answer opens too).
+
+### Not verified
+- ⌘-click on a Mac; more than one node.
+
 ## [v694] - 2026-12-17 — BFD by address family, for BGP and OSPF
 
 ### Changed

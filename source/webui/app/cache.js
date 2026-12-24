@@ -104,6 +104,41 @@ VIEWS.opdns = (() => {
     if (it.kind === "entry") { await loadAnswer(it.key, it.pool, it.id, details); draw(); } else await reload();
   }
 
+  // Ctrl-click on a chevron: every folder, then every answer, up to ALL of them (each is read from the node on its own, and is asked again
+  // with every change).  Closing them closes all.
+  const ALL = 200;
+  async function toggleAll(on) {
+    const mine = ++seq;
+    if (!on) { open.clear(); rootOpen = false; draw(); return; }
+    rootOpen = true;
+    for (const p of pools) open.add("p:" + p.pool);
+    const next = { ...lists }, found = { ...details }, todo = new Set(open);
+    let level = pools.map((p) => ({ pool: p.pool, dir: "" })), entries = [], n = 0;
+    const eight = async (l, f) => { for (let i = 0; i < l.length && mine === seq; i += 8) await Promise.all(l.slice(i, i + 8).map(f)); };
+    try {
+      while (level.length && n < ALL && mine === seq) {
+        const now = level.slice(0, ALL - n), rest = level.slice(now.length);
+        await eight(now, async (x) => { if (!next[folderKey(x.pool, x.dir)]) await load(x.pool, x.dir, next); });
+        if (mine !== seq) return;
+        for (const x of now) {
+          const l = next[folderKey(x.pool, x.dir)];
+          if (x.dir) { todo.add(folderKey(x.pool, x.dir)); n++; }
+          rest.push(...l.folders.map((f) => ({ pool: x.pool, dir: f.dir })));
+          entries.push(...l.entries.map((e) => ({ key: "e:" + x.pool + ":" + e.id, pool: x.pool, id: e.id })));
+        }
+        level = rest;
+      }
+      const left = level.length + Math.max(0, entries.length - (ALL - n));
+      entries = entries.slice(0, ALL - n);
+      await eight(entries, async (e) => { if (!found[e.key]) await loadAnswer(e.key, e.pool, e.id, found); });
+      if (mine !== seq) return;
+      for (const e of entries) todo.add(e.key);
+      open = todo; lists = next; details = found;
+      if (left) noteEl.textContent = "Opened the first " + ALL + "; the rest are still closed";
+    } catch (e) { if (mine === seq) fail(e); }
+    if (mine === seq) draw();
+  }
+
   function toggleSelect(it) {
     if (selected.has(it.key)) selected.delete(it.key); else selected.add(it.key);
     anchor = it.key;
@@ -112,6 +147,7 @@ VIEWS.opdns = (() => {
 
   function clickRow(it, ev) {
     noteEl.textContent = "";
+    if (allOfThem(ev) && !ev.shiftKey && ev.target.closest(".ctree-caret")) { toggleAll(!it.open); return; }   // on the name it selects
     if (ev.shiftKey) {
       const a = order.indexOf(anchor), b = order.indexOf(it.key);
       const range = a < 0 ? [it.key] : order.slice(Math.min(a, b), Math.max(a, b) + 1);

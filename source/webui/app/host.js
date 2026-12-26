@@ -35,7 +35,8 @@ VIEWS.host = (() => {
   };
 
   let status, bar, cnote, tiles, charts, tables, neigh, foot, rangeBtns, fromIn, toIn, customRow;
-  let range = "1h", lastAt = 0, seq = 0;
+  let range = "1h", lastAt = 0, seq = 0, drag;   // drag: the charts dragged through time (core.js)
+  const SPAN = { "1h": 3600, "1d": 86400, "7d": 7 * 86400, "30d": 30 * 86400 };
 
   // One line chart: series = [{ label, cls, values, text(i) }]; values below 0 are gaps.
   function lineChart(title, d, series, o) {
@@ -50,16 +51,18 @@ VIEWS.host = (() => {
       const v = (max * g) / 4;
       svg.append(sv("line", { class: "qgrid", x1: L, x2: W - R, y1: y(v), y2: y(v) }), sv("text", { class: "qax", x: L - 6, y: y(v) + 4, "text-anchor": "end" }, o.axis(v)));
     }
+    const times = chartWindow(svg, 0, H - B, W, B), lines = chartWindow(svg, L - 1, T - 3, pw + 2, ph + 6);   // what a drag moves
+    chartSpan(svg, (n - 1) * d.step, pw);
     const ticks = Math.min(8, n);
     const long = d.step >= 600 && d.to - d.from > 20 * 3600;
     for (let k = 0; k < ticks; k++) {
       const i = ticks === 1 ? 0 : Math.round((k * (n - 1)) / (ticks - 1));
-      svg.append(sv("text", { class: "qax", x: x(i), y: H - 8, "text-anchor": k === 0 ? "start" : k === ticks - 1 ? "end" : "middle" }, stamp(d.start + i * d.step, d.step, long)));
+      times.append(sv("text", { class: "qax", x: x(i), y: H - 8, "text-anchor": k === 0 ? "start" : k === ticks - 1 ? "end" : "middle" }, stamp(d.start + i * d.step, d.step, long)));
     }
     for (const s of series) {
       let path = "", pen = false;
       s.values.forEach((v, i) => { if (v < 0) { pen = false; return; } path += (pen ? "L" : "M") + x(i).toFixed(1) + "," + y(v).toFixed(1); pen = true; });
-      if (path) svg.append(sv("path", { class: "qline " + s.cls, d: path }));
+      if (path) lines.append(sv("path", { class: "qline " + s.cls, d: path }));
     }
     const cross = sv("line", { class: "qcross hidden", y1: T, y2: T + ph });
     const dots = series.map((s) => sv("circle", { class: "qdot hidden " + s.cls, r: 4, cx: 0, cy: 0 }));
@@ -143,10 +146,12 @@ VIEWS.host = (() => {
         const a = new Date(fromIn.value), b = new Date(toIn.value);
         if (isNaN(a) || isNaN(b) || a >= b) throw new Error("Pick a start that is before the end.");
         from = String(Math.floor(a / 1000)); to = String(Math.floor(b / 1000));
-      }
+      } else if (drag.moved()) { from = String(drag.moved().from); to = String(drag.moved().to); }
       const r = await api("GET", "/api/host?from=" + encodeURIComponent(from) + (to ? "&to=" + encodeURIComponent(to) : ""));
       if (my !== seq) return;
       lastAt = Date.now();
+      if (!drag.draw()) return;   // not from under the pointer
+      drag.first(r.data.oldest);
       draw(r.data);
     } catch (e) { fail(status)(e); }
     loadNeighbors(my);
@@ -179,6 +184,7 @@ VIEWS.host = (() => {
 
   function setRange(r) {
     range = r;
+    drag.reset();
     for (const [id, b] of rangeBtns) b.setAttribute("aria-pressed", id === r ? "true" : "false");
     customRow.classList.toggle("hidden", r !== "custom");
     if (r === "custom" && !fromIn.value) {
@@ -196,9 +202,11 @@ VIEWS.host = (() => {
       toIn = h("input", { type: "datetime-local", "aria-label": "To" });
       customRow = h("span", { class: "qcustom hidden" }, fromIn, " to ", toIn,
         h("button", { class: "btn", type: "button", onclick: load }, "Apply"), h("span", { class: "muted small" }, " only the last 30 days exist"));
-      bar = h("div", { class: "toolbar qbar" }, h("span", { class: "segs", role: "group", "aria-label": "Time range" }, [...rangeBtns.values()]), customRow);
+      drag = dragRange({ secs: () => SPAN[range], custom: () => (range === "custom" ? [fromIn, toIn] : null), load, now: () => setRange(range) });
+      bar = h("div", { class: "toolbar qbar" }, h("span", { class: "segs", role: "group", "aria-label": "Time range" }, [...rangeBtns.values()]), customRow, drag.at);
       tiles = h("div", { class: "qtiles" });
-      charts = h("div", { class: "hostcharts" });
+      charts = h("div", { class: "hostcharts two" });
+      drag.attach(charts);
       tables = h("div", { class: "hosttables" });
       neigh = h("div", {});
       foot = h("p", { class: "hint" });
@@ -207,7 +215,7 @@ VIEWS.host = (() => {
       setRange(range);
     },
     async poll() {
-      if (range === "custom") return;
+      if (range === "custom" || drag.hold()) return;
       if (Date.now() - lastAt >= REFRESH_MS) await load();
     },
   };

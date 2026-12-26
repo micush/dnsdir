@@ -1338,3 +1338,100 @@ function anycastTabs(key, label, panes) {
   return strip;
 }
 const BOTH_BLOCKED = "BGP and OSPF are unavailable: dnsdir is installed on this host.";
+
+// ── charts that can be dragged through time ──────────────────────────────────
+// chartPan lets the charts in root be dragged: right is earlier, left is forward again.  o: span() is the stretch shown, first() the
+// oldest there is (0: not known), show(secs) writes the dates for a drag of so many seconds back, go(secs) is the end of one.  It
+// answers with busy(): a drag is under way.  A chart takes part when it says how long it is (chartSpan); what moves in it are the
+// groups made by chartWindow.  end() is called when a drag moved nothing.
+const chartPan = (root, o) => {
+  let pan = null;
+  root.classList.add("chartpan");
+  const move = (secs) => { for (const g of root.querySelectorAll("svg.qchart")) if (g.qsecs) for (const m of g.querySelectorAll(".qmove")) m.setAttribute("transform", "translate(" + ((g.qoff || 0) + secs) / g.qsecs * g.qwidth + " 0)"); };
+  root.addEventListener("pointerdown", (e) => {
+    const on1 = e.target.closest(".qhit, .qmove"), svg = on1 && on1.closest("svg.qchart"), hit = svg && svg.querySelector(".qhit");
+    if (e.button || pan || !hit || !svg.qsecs || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    const s = o.span();
+    if (!s || !(s.to > s.from)) return;
+    const first = o.first(), perPx = svg.qsecs / (hit.getBoundingClientRect().width || 1), x = e.clientX, id = e.pointerId;
+    const back = first ? Math.max(0, s.from - first) : 3650 * 86400, on = Math.max(0, Date.now() / 1000 - s.to);
+    let secs = 0, moved = false;
+    const drag = (ev) => {
+      if (ev.pointerId !== id || (!moved && Math.abs(ev.clientX - x) < 5)) return;
+      moved = true;
+      document.documentElement.classList.add("qpanning");
+      secs = Math.max(-on, Math.min(back, (ev.clientX - x) * perPx));
+      move(secs); o.show(secs);
+    };
+    const end = (ev) => {
+      if (ev.pointerId !== id) return;
+      for (const [k, f] of [["pointermove", drag], ["pointerup", end], ["pointercancel", end]]) document.removeEventListener(k, f);
+      document.documentElement.classList.remove("qpanning");
+      pan = null;
+      if (!root.isConnected) return;
+      if (!moved) { o.end(); return; }
+      const eat = (c) => { c.stopPropagation(); c.preventDefault(); };   // the click that ends a drag opens nothing
+      window.addEventListener("click", eat, true); setTimeout(() => window.removeEventListener("click", eat, true), 0);
+      if (!secs || ev.type === "pointercancel") { move(0); o.show(0); o.end(); return; }
+      for (const g of root.querySelectorAll("svg.qchart")) g.qoff = (g.qoff || 0) + secs;   // they stay where they were let go until the new ones are there
+      o.go(secs);
+    };
+    pan = { id };
+    for (const [k, f] of [["pointermove", drag], ["pointerup", end], ["pointercancel", end]]) document.addEventListener(k, f);
+  });
+  return { busy: () => !!pan };
+};
+// chartWindow adds a part of a chart whose content moves with a drag, cut off at its sides, and answers with the group to draw in
+const chartWindow = (svg, x, y, w, ht) => {
+  const el = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+  const g = el("g", { class: "qmove" }), box = el("svg", { x, y, width: w, height: ht, viewBox: [x, y, w, ht].join(" ") });
+  box.append(g); svg.append(box);
+  return g;
+};
+// chartSpan says how many seconds the width of a chart's plot stands for (0: it cannot be dragged)
+const chartSpan = (svg, secs, width) => { if (secs > 0) { svg.qsecs = secs; svg.qwidth = width; svg.classList.add("qpan"); } };
+const spanText = (s) => {
+  const a = new Date(s.from * 1000), b = new Date(s.to * 1000);
+  const day = (d) => d.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+  if (s.to - s.from > 2 * 86400) return day(a) + " – " + day(b);
+  const hm = (d) => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  return day(a) + " " + hm(a) + " – " + (day(a) === day(b) ? "" : day(b) + " ") + hm(b);
+};
+// dragRange is the time range of a page with draggable charts: the stretch a drag moved to (instead of the one up to now), its dates and
+// the way back to now (the element .at, beside the range).  o: secs() is the length of the range picked (0: it cannot be moved), base()
+// a picked stretch that does not end now, else null; custom() the two date fields when they are what is picked, else null; snap(s) a
+// stretch as the page can show it; load() asks for the page's numbers again; now() goes back to the present.
+const dragRange = (o) => {
+  let moved = null, oldest = 0, start = null, waiting = false, missed = false;
+  const pans = [], at = h("span", { class: "rangeat" });
+  const now = () => Math.floor(Date.now() / 1000);
+  const field = (sec) => { const d = new Date(sec * 1000); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+  const custom = () => (o.custom && o.custom()) || null;
+  const busy = () => pans.some((p) => p.busy());
+  const shown = () => {
+    const c = custom();
+    if (c) return { from: Math.floor(new Date(c[0].value) / 1000), to: Math.floor(new Date(c[1].value) / 1000) };
+    return moved || (o.base && o.base()) || (o.secs() ? { from: now() - o.secs(), to: now() } : null);
+  };
+  const write = (s) => at.replaceChildren(...(s ? [h("span", {}, spanText(s)), h("a", { href: "#", onclick: (e) => { e.preventDefault(); moved = null; write(null); o.now(); } }, "Now")] : []));
+  const by = (secs) => { const s = { from: Math.round(start.from - secs), to: Math.round(start.to - secs) }; return o.snap && !custom() ? o.snap(s) : s; };
+  return {
+    at,
+    moved: () => moved,
+    // draw() before the numbers of a page are drawn: false while a drag is under way (they are asked for again after it)
+    draw: () => { waiting = false; missed = busy(); return !missed; },
+    hold: () => busy() || waiting,   // the charts are not where their numbers say: nothing draws them again from the old ones
+    first: (sec) => { oldest = sec || 0; },   // the oldest there is; not known: no further back than what is shown
+    reset: () => { moved = null; write(null); },
+    attach: (root) => {
+      pans.push(chartPan(root, {
+        span: () => (start = shown()), first: () => (typeof oldest === "function" ? oldest() : oldest) || start.from,
+        show: (secs) => { const c = custom(); if (c) { const s = by(secs); c[0].value = field(s.from); c[1].value = field(s.to); } else write(secs ? by(secs) : moved); },
+        end: () => { if (missed) { missed = false; o.load(); } },
+        go: (secs) => {
+          if (!custom()) { const s = by(secs); moved = s.to >= Date.now() / 1000 - (s.to - s.from) / 200 ? null : s; write(moved); }
+          waiting = true; missed = false; o.load();
+        } }));
+    },
+  };
+};

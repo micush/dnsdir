@@ -44,6 +44,9 @@ func TestServerHistoryRecordsAndSummarises(t *testing.T) {
 	if r.Answered != 100 || r.Failed != 1 || r.ProbesOK != 4 || r.ProbesBad != 1 {
 		t.Fatalf("totals: %+v", r)
 	}
+	if want := base.Truncate(time.Minute).Unix(); r.Oldest != want {
+		t.Fatalf("oldest %d, want %d", r.Oldest, want)
+	}
 	if r.AvgMS != 2 || r.MaxMS != 3 {
 		t.Fatalf("latency avg %v max %v, want 2 and 3", r.AvgMS, r.MaxMS)
 	}

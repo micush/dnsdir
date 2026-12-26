@@ -437,3 +437,27 @@ func TestQstatsRangeNow(t *testing.T) {
 		t.Fatalf("Now covers %v, want 5 to 15 minutes", d)
 	}
 }
+
+func TestQStatsOldest(t *testing.T) {
+	cur := time.Date(2026, 10, 3, 12, 0, 30, 0, time.UTC)
+	s := NewQStats()
+	s.now = func() time.Time { return cur }
+	c := netip.MustParseAddr("192.0.2.9")
+	if r := s.Query(cur.Add(-time.Hour), cur, QFilter{}); r.Oldest != 0 {
+		t.Fatalf("nothing counted, but the oldest is %d", r.Oldest)
+	}
+	first := cur
+	for _, d := range []time.Duration{0, 5 * time.Hour, 40 * 24 * time.Hour} {
+		cur = first.Add(d)
+		s.Record(c, "a.example", 1, false, 0)
+		s.flush()
+	}
+	cur = first.Add(5 * time.Hour)
+	if r := s.Query(cur.Add(-time.Hour), cur, QFilter{}); r.Oldest != first.Truncate(time.Minute).Unix() {
+		t.Fatalf("oldest %d, want %d", r.Oldest, first.Truncate(time.Minute).Unix())
+	}
+	cur = first.Add(40 * 24 * time.Hour) // what is past the 30 days does not count
+	if r := s.Query(cur.Add(-time.Hour), cur, QFilter{}); r.Oldest != cur.Truncate(time.Minute).Unix() {
+		t.Fatalf("oldest %d, want %d", r.Oldest, cur.Truncate(time.Minute).Unix())
+	}
+}

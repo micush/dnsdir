@@ -154,6 +154,16 @@ func TestHostRetentionAndSteps(t *testing.T) {
 	if len(r.CPU) > QsMaxPoints {
 		t.Fatalf("too many points: %d", len(r.CPU))
 	}
+	if r.Oldest != 0 {
+		t.Fatalf("nothing within the 30 days, but the oldest is %d", r.Oldest)
+	}
+	for _, d := range []time.Duration{0, time.Hour} {
+		*cur = t0.Add(40*24*time.Hour + d)
+		h.Sample()
+	}
+	if r = h.Query(cur.Add(-time.Hour), *cur); r.Oldest != t0.Add(40*24*time.Hour).Unix() {
+		t.Fatalf("oldest %d", r.Oldest)
+	}
 }
 
 func TestHostMountsTracked(t *testing.T) {

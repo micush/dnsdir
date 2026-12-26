@@ -764,18 +764,20 @@ VIEWS.topology = (() => {
       const v = (max * g) / 4;
       svg.append(sv("line", { class: "qgrid", x1: L, x2: W - R, y1: y(v), y2: y(v) }), sv("text", { class: "qax", x: L - 6, y: y(v) + 4, "text-anchor": "end" }, o.axis(v)));
     }
+    const times = chartWindow(svg, 0, H - B, W, B), lines = chartWindow(svg, L - 1, T - 3, pw + 2, ph + 6);   // what a drag moves
+    chartSpan(svg, (n - 1) * d.step, pw);
     const ticks = Math.min(8, n);
     const long = d.step >= 600 && d.to - d.from > 20 * 3600;
     for (let k = 0; k < ticks; k++) {
       const i = ticks === 1 ? 0 : Math.round((k * (n - 1)) / (ticks - 1));
-      svg.append(sv("text", { class: "qax", x: x(i), y: H - 8, "text-anchor": k === 0 ? "start" : k === ticks - 1 ? "end" : "middle" }, stampV(d.start + i * d.step, d.step, long)));
+      times.append(sv("text", { class: "qax", x: x(i), y: H - 8, "text-anchor": k === 0 ? "start" : k === ticks - 1 ? "end" : "middle" }, stampV(d.start + i * d.step, d.step, long)));
     }
     for (const s of series) {
       let path = "", pen = false;
       s.values.forEach((v, i) => { if (v < 0) { pen = false; return; } path += (pen ? "L" : "M") + x(i).toFixed(1) + "," + y(v).toFixed(1); pen = true; });
-      if (path) svg.append(sv("path", { class: "qline " + s.cls, d: path }));
+      if (path) lines.append(sv("path", { class: "qline " + s.cls, d: path }));
       // a minute with data between two without has no line to show it: a dot, so it is not mistaken for nothing
-      s.values.forEach((v, i) => { if (v >= 0 && !(i > 0 && s.values[i - 1] >= 0) && !(i < n - 1 && s.values[i + 1] >= 0)) svg.append(sv("circle", { class: "qpt " + s.cls, r: 2.5, cx: x(i).toFixed(1), cy: y(v).toFixed(1) })); });
+      s.values.forEach((v, i) => { if (v >= 0 && !(i > 0 && s.values[i - 1] >= 0) && !(i < n - 1 && s.values[i + 1] >= 0)) lines.append(sv("circle", { class: "qpt " + s.cls, r: 2.5, cx: x(i).toFixed(1), cy: y(v).toFixed(1) })); });
     }
     const cross = sv("line", { class: "qcross hidden", y1: T, y2: T + ph });
     const dots = series.map((s) => sv("circle", { class: "qdot hidden " + s.cls, r: 4, cx: 0, cy: 0 }));
@@ -807,7 +809,8 @@ VIEWS.topology = (() => {
   // never shrinks and grows again.
   const pctAxis = (v) => (Number.isInteger(v) ? v : v.toFixed(1)) + "%";
   const msAxis = (v) => (Number.isInteger(v) ? v : v.toFixed(1)) + " ms";
-  async function statsDialog(spec, rng) {   // spec: { key, title, kind }
+  const STATS_SPAN = { "1h": 3600, "1d": 86400, "7d": 7 * 86400 };
+  async function statsDialog(spec, rng, dragged) {   // spec: { key, title, kind }; dragged: the graphs were (core.js), and the stretch they were left at is what to show
     rng = rng || "1h";
     let d = dlg && dlg.dataset.stats === spec.key ? dlg : null;
     if (!d) {
@@ -816,19 +819,25 @@ VIEWS.topology = (() => {
       const tabs = h("div", { class: "toolbar" }, h("span", { class: "segs", role: "group", "aria-label": "Time range" }, [["1h", "Last hour"], ["1d", "Last day"], ["7d", "Last week"]].map(([k, l]) =>
         h("button", { class: "seg", type: "button", "data-r": k, onclick: () => statsDialog(spec, k) }, l))));
       const nodes = h("span", { class: "hint stats-nodes" });   // a gateway's graphs: which nodes' history this is (filled in below)
-      tabs.append(nodes);
+      const drag = dragRange({ secs: () => STATS_SPAN[d.rng], load: () => statsDialog(spec, d.rng, true), now: () => statsDialog(spec, d.rng) });
+      drag.attach(body);
+      tabs.append(drag.at, nodes);
       d = openDialog("Statistics — " + spec.title, tabs, sum, body);
       d.prepend(h("button", { class: "dlg-x", type: "button", "aria-label": "Close", title: "Close", onclick: closeEditor }, "✕"));   // first, so it floats to the top-right corner and sticks there
       d.dataset.stats = spec.key;
       d.style.width = "min(46rem, calc(100vw - 2rem))";   // CSSOM, allowed by the CSP
-      d.sum = sum; d.body = body; d.nodes = nodes;
+      d.sum = sum; d.body = body; d.nodes = nodes; d.drag = drag; d.seq = 0;
     }
     for (const b of d.querySelectorAll(".segs .seg")) b.setAttribute("aria-pressed", b.dataset.r === rng ? "true" : "false");
     d.rng = rng;
+    if (!dragged) d.drag.reset();
+    const at = d.drag.moved(), my = ++d.seq;
     const sum = d.sum, body = d.body;
     try {
-      const r = (await api("GET", "/api/serverstats?addr=" + encodeURIComponent(spec.key) + "&from=" + rng)).data;
-      if (dlg !== d || d.rng !== rng) return;   // closed, or another range was chosen meanwhile
+      const r = (await api("GET", "/api/serverstats?addr=" + encodeURIComponent(spec.key) + "&from=" + (at ? at.from + "&to=" + at.to : rng))).data;
+      if (dlg !== d || d.seq !== my) return;   // closed, or another range was chosen meanwhile
+      if (!d.drag.draw()) return;   // not from under the pointer
+      d.drag.first(r.oldest);
       if (!r.known) { clear(body); sum.hidden = false; sum.textContent = "Nothing recorded for this " + spec.kind + " yet (the daemon keeps 7 days, and only once it has something to count)."; return; }
       d.nodes.textContent = r.kind !== "gateway" ? (r.via_cluster ? "Counted on " + r.nodes + (r.nodes === 1 ? " other node" : " other nodes") + " (this node does not probe it)" : "") : r.nodes_off > 0 ? "Nodes counted: " + r.nodes + " of " + (r.nodes + r.nodes_off) + " (" + r.nodes_off + " not answering)" : r.nodes > 1 ? "All " + r.nodes + " nodes counted together" : "";
       const f1 = (v) => (v < 0 ? "no data" : v.toFixed(2));

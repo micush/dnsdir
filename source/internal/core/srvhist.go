@@ -270,6 +270,7 @@ type ServerStatsResult struct {
 	To        int64     `json:"to"`
 	Start     int64     `json:"start"`
 	Step      int       `json:"step"`
+	Oldest    int64     `json:"oldest,omitempty"`     // the oldest minute kept, of any node asked: how far back the graphs can be dragged
 	Latency   []float64 `json:"latency"`              // average ms
 	LatMax    []float64 `json:"latency_max"`          // worst ms
 	Loss      []float64 `json:"loss"`                 // servers: % of the probe queries that failed; gateways: of the client queries; domains: of the probes
@@ -327,13 +328,14 @@ func (a *srvAcc) add(o srvAcc) {
 // srvRaw is the unprocessed buckets of one key over a range. Nodes of a cluster exchange these (summing buckets is exact;
 // summing averages is not) to draw one gateway graph from every node's history.
 type SrvRaw struct {
-	Key   string   `json:"key"`
-	From  int64    `json:"from"`
-	To    int64    `json:"to"`
-	Start int64    `json:"start"`
-	Step  int      `json:"step"`
-	Known bool     `json:"known"`
-	B     []srvAcc `json:"b"`
+	Key    string   `json:"key"`
+	From   int64    `json:"from"`
+	To     int64    `json:"to"`
+	Start  int64    `json:"start"`
+	Step   int      `json:"step"`
+	Known  bool     `json:"known"`
+	Oldest int64    `json:"oldest,omitempty"` // the oldest minute kept
+	B      []srvAcc `json:"b"`
 }
 
 // srvRange clamps [from, to] to the retention and chooses the bucket size.
@@ -371,8 +373,8 @@ func (h *srvHistory) Raw(key string, from, to time.Time) (SrvRaw, error) {
 	s.mu.Unlock()
 	slots = append(slots, func() srvSlot { c := s.take(false); c.Min = time.Now().Unix() / 60; return c }())
 	for _, sl := range slots {
-		if !sl.empty() {
-			r.Known = true
+		if !sl.empty() { // (oldest first)
+			r.Known, r.Oldest = true, sl.Min*60
 			break
 		}
 	}
@@ -397,13 +399,16 @@ func (r *SrvRaw) Merge(o SrvRaw) bool {
 		r.B[i].add(o.B[i])
 	}
 	r.Known = r.Known || o.Known
+	if o.Oldest > 0 && (r.Oldest == 0 || o.Oldest < r.Oldest) {
+		r.Oldest = o.Oldest
+	}
 	return true
 }
 
 // Stats turns buckets into the series and totals the Topology page and --server-stats show.
 func (r SrvRaw) Stats() ServerStatsResult {
 	n, step := len(r.B), r.Step
-	out := ServerStatsResult{Addr: r.Key, Known: r.Known, From: r.From, To: r.To, Start: r.Start, Step: step,
+	out := ServerStatsResult{Addr: r.Key, Known: r.Known, From: r.From, To: r.To, Start: r.Start, Step: step, Oldest: r.Oldest,
 		Latency: make([]float64, n), LatMax: make([]float64, n), Loss: make([]float64, n), Queries: make([]float64, n),
 		QPS: make([]float64, n), HitQPS: make([]float64, n), Avail: make([]float64, n), AvailPct: -1, Kind: KindOf(r.Key), Nodes: 1}
 	var total srvAcc

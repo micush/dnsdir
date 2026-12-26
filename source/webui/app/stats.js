@@ -55,6 +55,8 @@ VIEWS.stats = (() => {
   };
 
   let status, bar, cnote, tiles, chartBox, pies, tops, upds, foot, rangeBtns, fromIn, toIn, customRow;
+  const SPAN = { "1h": 3600, "1d": 86400, "7d": 7 * 86400, "30d": 30 * 86400 };
+  let drag;   // the chart dragged through time (core.js)
   let range = "1h", qpsView = false, clientsView = false, sel = "", pickClient = "", pickDomain = "", pickProto = "", last = null, lastAt = 0, seq = 0, topPage = { c: 0, d: 0 }, topKey = { c: "", d: "" }, cFilter = "", dFilter = "", filterTimer = 0;
 
   // ── fetching ──
@@ -69,7 +71,7 @@ VIEWS.stats = (() => {
       const a = new Date(fromIn.value), b = new Date(toIn.value);
       if (isNaN(a) || isNaN(b) || a >= b) throw new Error("Pick a start that is before the end.");
       from = String(Math.floor(a / 1000)); to = String(Math.floor(b / 1000));
-    }
+    } else if (drag.moved()) { from = String(drag.moved().from); to = String(drag.moved().to); }
     return (await api("GET", q(from, to))).data;
   }
 
@@ -144,14 +146,16 @@ VIEWS.stats = (() => {
       const v = (max * g) / 4;
       svg.append(sv("line", { class: "qgrid", x1: L, x2: W - R, y1: y(v), y2: y(v) }), sv("text", { class: "qax", x: L - 6, y: y(v) + 4, "text-anchor": "end" }, yLabels[g]));
     }
+    const times = chartWindow(svg, 0, H - B, W, B), lines = chartWindow(svg, L - 1, T - 3, pw + 2, ph + 6);   // what a drag moves
+    chartSpan(svg, (n - 1) * d.step, pw);
     const ticks = Math.min(8, n);
     for (let k = 0; k < ticks; k++) {
       const i = ticks === 1 ? 0 : Math.round((k * (n - 1)) / (ticks - 1));
-      svg.append(sv("text", { class: "qax", x: x(i), y: H - 8, "text-anchor": k === 0 ? "start" : k === ticks - 1 ? "end" : "middle" }, when2(d.start + i * d.step, d.step)));
+      times.append(sv("text", { class: "qax", x: x(i), y: H - 8, "text-anchor": k === 0 ? "start" : k === ticks - 1 ? "end" : "middle" }, when2(d.start + i * d.step, d.step)));
     }
     for (const s of shown) {
       const pts = d[s.key].slice(0, n).map((v, i) => x(i).toFixed(1) + "," + y(v).toFixed(1)).join(" ");
-      svg.append(sv("polyline", { class: "qline " + s.cls, points: pts }));
+      lines.append(sv("polyline", { class: "qline " + s.cls, points: pts }));
     }
     // hover: a crosshair, a dot per series and one tooltip with the values
     const cross = sv("line", { class: "qcross hidden", y1: T, y2: T + ph });
@@ -821,6 +825,8 @@ VIEWS.stats = (() => {
         api("GET", "/api/config").then((r) => { blockRules = blockedOf(r.config); limitRules = limitedOf(r.config); domainLimitRules = domainLimitsOf(r.config); nameRules = nameRulesOf(r.config); }, () => null)]);
       if (my !== seq) return;
       lastAt = Date.now();
+      if (!drag.draw()) return;   // not from under the pointer
+      drag.first(d.oldest);
       draw(d);
       if (wantUpd && u) drawUpdates(u); else clear(upds);
     } catch (e) { fail(status)(e); }
@@ -828,6 +834,7 @@ VIEWS.stats = (() => {
 
   function setRange(r) {
     range = r;
+    drag.reset();
     for (const [id, b] of rangeBtns) b.setAttribute("aria-pressed", id === r ? "true" : "false");
     customRow.classList.toggle("hidden", r !== "custom");
     if (r === "custom" && !fromIn.value) {
@@ -845,10 +852,12 @@ VIEWS.stats = (() => {
       toIn = h("input", { type: "datetime-local", "aria-label": "To" });
       customRow = h("span", { class: "qcustom hidden" }, fromIn, " to ", toIn,
         h("button", { class: "btn", type: "button", onclick: load }, "Apply"), h("span", { class: "muted small" }, " only the last 30 days exist"));
+      drag = dragRange({ secs: () => SPAN[range] || (last && last.to > last.from ? last.to - last.from : 0), custom: () => (range === "custom" ? [fromIn, toIn] : null), load, now: () => setRange(range) });
       bar = h("div", { class: "toolbar qbar" }, h("span", { class: "segs", role: "group", "aria-label": "Time range" }, [...rangeBtns.values()]),
-        h("button", { class: "btn", type: "button", title: isGw() ? "Pick this node or Cluster to clear" : "Forget the counts and top lists", disabled: isGw() ? "" : null, onclick: clearStats }, "Clear"), customRow);
+        h("button", { class: "btn", type: "button", title: isGw() ? "Pick this node or Cluster to clear" : "Forget the counts and top lists", disabled: isGw() ? "" : null, onclick: clearStats }, "Clear"), customRow, drag.at);
       tiles = h("div", { class: "qtiles" });
       chartBox = h("div", { class: "card qchartcard" });
+      drag.attach(chartBox);
       pies = h("div", { class: "qpies" });
       tops = h("div", { class: "grid2" });
       upds = h("div", { class: "qupd" });
@@ -858,7 +867,7 @@ VIEWS.stats = (() => {
       setRange(range);
     },
     async poll() {
-      if (range === "custom") return;
+      if (range === "custom" || drag.moved() || drag.hold()) return;   // what is past does not change
       if (Date.now() - lastAt >= REFRESH_MS) await load();
     },
   };

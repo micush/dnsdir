@@ -512,6 +512,14 @@ svg rect.sw { fill: var(--c); background: none; }
 .qdot { fill: var(--c); stroke: var(--surface); stroke-width: 2; }
 .qcross { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
 .qhit { fill: transparent; }
+/* charts that can be dragged through time (dragRange in core.js) */
+.chartpan .qpan .qhit, .chartpan .qpan .qmove { cursor: grab; touch-action: pan-y; }
+.qpanning, .qpanning * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
+.qpanning .qcross, .qpanning .qdot, .qpanning .qtip { display: none; }
+.chartpan .qcross, .chartpan .qdot, .chartpan .qtip, .chartpan .qtip * { pointer-events: none; }   /* the tooltip lies under the pointer: a drag that begins on it is the chart's */
+.rangeat { display: inline-flex; align-items: center; gap: .75rem; }
+.rangeat:empty { display: none; }
+.rangeat a { color: var(--accent); }
 .qtipbg { fill: var(--surface-2); stroke: var(--border); }
 .qtip text { fill: var(--text); font-size: 12px; }
 .qtiph { font-weight: 600; }
@@ -550,6 +558,7 @@ tr.picked td { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .qnote { margin: 0; padding: .35rem .8rem; min-height: 1.6rem; }
 .qnote .qlink { color: var(--accent); margin-left: .4rem; }
 .hostcharts { display: grid; grid-template-columns: repeat(auto-fit, minmax(26rem, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.hostcharts.two { grid-template-columns: repeat(auto-fit, minmax(max(26rem, calc(50% - .5rem)), 1fr)); }   /* never more than two side by side */
 .hostcharts .card { margin: 0; }
 .hosttables { display: grid; gap: 1rem; margin-bottom: 1rem; }
 .hosttables .card { margin: 0; }

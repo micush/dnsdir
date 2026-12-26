@@ -257,6 +257,7 @@ type HostResult struct {
 	From    int64          `json:"from"`
 	To      int64          `json:"to"`
 	Since   int64          `json:"since"`
+	Oldest  int64          `json:"oldest,omitempty"` // the oldest minute kept: how far back the charts can be dragged
 	CPU     []float64      `json:"cpu"`
 	CPUMax  []float64      `json:"cpu_max"`
 	Mem     []float64      `json:"mem"`
@@ -308,6 +309,11 @@ func (h *HostStats) Query(from, to time.Time) *HostResult {
 		CPU: mk(), CPUMax: mk(), Mem: mk(), IO: mk(), IOMax: mk(), Rx: mk(), RxMax: mk(), Tx: mk(), TxMax: mk(), FS: []HostFSSeries{}}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	for i := range h.slots { // (an empty slot has no stamp, and one older than 30 days is written over in its turn)
+		if t := h.slots[i].stamp * 60; t >= now.Add(-hostRetain).Unix() && (r.Oldest == 0 || t < r.Oldest) {
+			r.Oldest = t
+		}
+	}
 	r.Now = h.last
 	r.Guard = Memguard.Info()
 	if r.Now.FS == nil {

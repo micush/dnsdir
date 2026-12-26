@@ -317,6 +317,9 @@ func MergeQStats(parts []clusterPart[core.QStatsResult], infos []core.ClusterNod
 		if q.To > r.To {
 			r.To = q.To
 		}
+		if q.Oldest > 0 && (r.Oldest == 0 || q.Oldest < r.Oldest) {
+			r.Oldest = q.Oldest
+		}
 		if q.Since > r.Since {
 			r.Since = q.Since // the cluster has been counting since the last node began
 		}
@@ -456,6 +459,9 @@ func MergeHost(parts []clusterPart[core.HostResult], infos []core.ClusterNodeInf
 		}
 		if h.To > r.To {
 			r.To = h.To
+		}
+		if h.Oldest > 0 && (r.Oldest == 0 || h.Oldest < r.Oldest) {
+			r.Oldest = h.Oldest
 		}
 		if h.Since > r.Since {
 			r.Since = h.Since

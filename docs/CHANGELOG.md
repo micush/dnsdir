@@ -1,5 +1,15 @@
 # Changelog
 
+## [v698] - 2026-12-27 — No secrets in the change summaries
+
+### Fixed
+- The one-line summary of a configuration change, in Operate ▸ History and in the log, could show a secret or the start of one: the LDAP bind
+  password, a single sign-on client secret, the mail password or the address of a webhook in the alert settings. It now says only that it changed,
+  and shows the host alone of a web address. Summaries and log lines kept from before are not rewritten.
+
+### Verified
+- `gofmt`, `go vet`, `go test -race ./...`, `CGO_ENABLED=0` vet; builds for linux/amd64, arm64, arm, 386 and riscv64. The summary itself in a unit test.
+
 ## [v697] - 2026-12-26 — The GUI on the gateways' addresses, for a list of callers
 
 ### Added

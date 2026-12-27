@@ -355,8 +355,8 @@ next:
 		if reflect.DeepEqual(a[k], b[k]) {
 			continue
 		}
-		if k == "key" {
-			out = append(out, "key changed")
+		if secretSetting(k, a[k], b[k]) {
+			out = append(out, k+" changed")
 			continue
 		}
 		if k == "dns" {
@@ -406,7 +406,7 @@ func switched(k string, a, b any) (string, bool) {
 }
 
 func short(v any) string {
-	b, _ := json.Marshal(v)
+	b, _ := json.Marshal(withoutSecrets(v))
 	s := string(b)
 	if len(s) > 60 {
 		s = s[:57] + "…"

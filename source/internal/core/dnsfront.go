@@ -185,7 +185,7 @@ func (f *DNSFrontend) stopListening() (drain func()) {
 		f.dot = nil
 	}
 	if f.doh != nil {
-		f.doh.Close()
+		StopServing(f.doh)
 		f.doh = nil
 	}
 	f.udp, f.tcp = nil, nil
@@ -893,11 +893,15 @@ func (f *DNSFrontend) startDoHLocked(lc net.ListenConfig, netw string, retry boo
 func (f *DNSFrontend) ServeDoH(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/mcp" {
 		if h := McpOnDoH.Load(); h != nil { // dns.mcp_port is doh_port: this listener answers /mcp too (mcplisten.go)
-			serveMCPOnDoH(*h, w, r)
+			serveOnDoH(*h, w, r)
 			return
 		}
 	}
 	if r.URL.Path != dohPath {
+		if h := GuiOnDoH.Load(); h != nil { // and the GUI, for those who may have it on this address
+			serveOnDoH(*h, w, r)
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}

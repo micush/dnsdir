@@ -115,6 +115,7 @@ type Session struct {
 	Checked  time.Time `json:"-"` // last group-membership check
 	Ip       string    `json:"-"` // the address it signed in from (for the log)
 	ReadOnly bool      `json:"-"` // signed in through the read-only group: may look, not change (see readonly.go)
+	pushed   time.Time // when the other nodes were last told it is in use (sessshare.go)
 	ldap     bool      // signed in with an LDAP directory account (ldap.go): rechecked against the directory, not PAM
 	ssoProv  string    // which provider it signed in with (google or entra)
 	sso      bool      // signed in with Google or Entra ID (sso.go): user is an e-mail address, checked against the list of users
@@ -131,9 +132,13 @@ type WebServer struct {
 
 	Policy atomic.Pointer[core.WebConfig] `json:"-"` // live: group, pam_service, session idle
 
-	Mu       sync.Mutex          `json:"-"`
-	Sessions map[string]*Session `json:"-"` // by sessKey(cookie)
-	StateDir string              `json:"-"`
+	Mu       sync.Mutex               `json:"-"`
+	Sessions map[string]*Session      `json:"-"` // by sessKey(cookie)
+	share    atomic.Pointer[shareBox] // how the sign-ins reach the other nodes (sessshare.go); nil: this node alone
+	missMu   sync.Mutex
+	missed   map[string]time.Time // cookies no node knew, not asked about again for a while
+	guiFrom  core.SourceList      // web.gateway_gui_acl, looked up (gatewaygui.go)
+	StateDir string               `json:"-"`
 	noSave   atomic.Bool
 	Fails    map[string]*core.FailRec `json:"-"`
 	lockSeen map[string]time.Time     // when a refusal for a locked-out address was last logged (one line a minute, not one per try)
@@ -265,7 +270,7 @@ func (w *WebServer) Apply(cfg core.WebConfig) {
 	}
 	if host, _, err := net.SplitHostPort(cfg.Listen); err == nil {
 		if a, err := netip.ParseAddr(host); err == nil && w.isGatewayAddr(a) {
-			core.Warnf("web: web.listen %s is a gateway address, where the GUI refuses every connection: use the node's own address", cfg.Listen)
+			core.Warnf("web: web.listen %s is a gateway address, where this port refuses every connection: use the node's own address", cfg.Listen)
 		}
 	}
 	ln, err := net.Listen("tcp", cfg.Listen)
@@ -273,7 +278,7 @@ func (w *WebServer) Apply(cfg core.WebConfig) {
 		core.Errorf("web: GUI not started — cannot listen on %s: %v", cfg.Listen, err)
 		return
 	}
-	ln = core.NoGatewayListener{Listener: ln, Blocked: w.isGatewayAddr} // the GUI is not served on a gateway address: /mcp is, on its own listener
+	ln = core.NoGatewayListener{Listener: ln, Blocked: w.isGatewayAddr} // a gateway address has its own listener (mcplisten.go), for /mcp and for the callers web.gateway_gui_acl lets have the GUI
 	srv := &http.Server{
 		Handler: w.Handler(),
 		TLSConfig: &tls.Config{
@@ -539,7 +544,11 @@ func (w *WebServer) Lookup(r *http.Request) *Session {
 	s := w.Sessions[key]
 	if s == nil {
 		w.Mu.Unlock()
-		return nil
+		// signed in on another node (the address moved to this one, or a node took over): ask the others for it
+		if s = w.adoptShared(key); s == nil {
+			return nil
+		}
+		w.Mu.Lock()
 	}
 	if now.Sub(s.Last) > pol.SessionIdle() || now.Sub(s.Created) > sessionMaxAge {
 		delete(w.Sessions, key)
@@ -551,7 +560,16 @@ func (w *WebServer) Lookup(r *http.Request) *Session {
 	s.Last = now
 	recheck := now.Sub(s.Checked) > groupRecheck
 	uname := s.User
+	var touch *SessionRec
+	if now.Sub(s.pushed) >= shareTouch { // the other nodes learn it is still in use, so its idle time runs the same everywhere
+		s.pushed = now
+		r := recOf(key, s)
+		touch = &r
+	}
 	w.Mu.Unlock()
+	if touch != nil {
+		w.pushRec(SessionMsg{Op: "put", Key: key, Rec: touch})
+	}
 
 	if recheck {
 		var ok, ro bool
@@ -575,6 +593,7 @@ func (w *WebServer) Lookup(r *http.Request) *Session {
 			w.Mu.Lock()
 			delete(w.Sessions, key)
 			w.Mu.Unlock()
+			w.pushSession(key, nil, true)
 			return nil
 		}
 		w.Mu.Lock()
@@ -842,12 +861,13 @@ func (w *WebServer) handleLogin(rw http.ResponseWriter, r *http.Request) {
 	w.clearFailures(keys...)
 
 	now := time.Now()
-	s := &Session{User: req.Username, Csrf: randToken(), Created: now, Last: now, Checked: now, ReadOnly: readOnly, Ip: ip, ldap: viaLDAP}
+	s := &Session{User: req.Username, Csrf: randToken(), Created: now, Last: now, Checked: now, ReadOnly: readOnly, Ip: ip, ldap: viaLDAP, pushed: now}
 	tok := randToken()
 	w.Mu.Lock()
 	w.Sessions[SessKey(tok)] = s
 	w.Mu.Unlock()
 	w.saveSessions()
+	w.pushSession(SessKey(tok), s, false)
 	http.SetCookie(rw, &http.Cookie{
 		Name: SessionCookie, Value: tok, Path: "/", HttpOnly: true, Secure: true,
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionMaxAge.Seconds()),
@@ -866,6 +886,7 @@ func (w *WebServer) handleLogout(rw http.ResponseWriter, r *http.Request, s *Ses
 		delete(w.Sessions, SessKey(c.Value))
 		w.Mu.Unlock()
 		w.saveSessions()
+		w.pushSession(SessKey(c.Value), nil, true) // signed out on every node
 	}
 	http.SetCookie(rw, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", MaxAge: -1,
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})

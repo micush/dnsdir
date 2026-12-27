@@ -421,12 +421,13 @@ func (w *WebServer) handleSSOCallback(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	s := &Session{User: email, Csrf: randToken(), Created: now, Last: now, Checked: now, ReadOnly: readOnly, Ip: ip, sso: true, ssoProv: p.Id}
+	s := &Session{User: email, Csrf: randToken(), Created: now, Last: now, Checked: now, ReadOnly: readOnly, Ip: ip, sso: true, ssoProv: p.Id, pushed: now}
 	tok := randToken()
 	w.Mu.Lock()
 	w.Sessions[SessKey(tok)] = s
 	w.Mu.Unlock()
 	w.saveSessions()
+	w.pushSession(SessKey(tok), s, false)
 	http.SetCookie(rw, &http.Cookie{Name: SsoCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 	http.SetCookie(rw, &http.Cookie{
 		Name: SessionCookie, Value: tok, Path: "/", HttpOnly: true, Secure: true,

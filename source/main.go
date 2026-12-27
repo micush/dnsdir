@@ -303,7 +303,8 @@ Web GUI ("web" block): everything above is also available in a browser.
   Served over HTTPS (default port 53853). Log in with a system account that
   is a member of the dnsdir group; passwords are checked through PAM (service
   "dnsdir", see contrib/pam.d/). The page follows the system light/dark theme.
-  It is not served on a gateway address (VIP or anycast): use a node's own.
+  On a gateway address (VIP or anycast) this port does not answer: use a node's own, or list who may open the GUI
+  there on dns.mcp_port (443) in gateway_gui_acl.
   The GUI is always on.      listen   default ":53853"
   group                default "dnsdir"      pam_service  default "dnsdir"
   session_idle_minutes default 30
@@ -311,6 +312,8 @@ Web GUI ("web" block): everything above is also available in a browser.
   failed_login_window_minutes default 1    ... within this window lock the
   lockout_minutes      default 15  address (and address with user name) out for this long
   min_password_length  default 8   fewest characters of a password set on the Users page
+  gateway_gui_acl      default none; addresses, networks and host names that may open the GUI on the gateway addresses,
+                       on dns.mcp_port (443), e.g. ["10.1.0.0/24"]; anyone else gets a 404 there
   The certificate is managed with --tls-* / Configure ▸ Web GUI (the old
   cert_file/key_file settings still work and take precedence).
   Pages: Topology (--canvas, --canvas-add/-del: draw gateways, DNS servers and

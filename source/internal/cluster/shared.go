@@ -80,22 +80,27 @@ type SharedWebAuth struct {
 	LockoutMinutes           int    `json:"lockout_minutes"`
 	MinPasswordLength        int    `json:"min_password_length"`
 	ReadGroup                string `json:"read_group,omitempty"` // the read-only login groups
+	// GatewayGUIACL is who may open the GUI on the gateways' addresses; omitted while it is nobody
+	GatewayGUIACL []string `json:"gateway_gui_acl,omitempty"`
 }
 
 // sharedWebAuth is the document's WebAuth for a web block: nil while every value is the default.
 func sharedWebAuth(w core.WebConfig) *SharedWebAuth {
 	d := core.DefaultWeb()
 	if w.MaxFailedLogins == d.MaxFailedLogins && w.FailedLoginWindowMinutes == d.FailedLoginWindowMinutes &&
-		w.LockoutMinutes == d.LockoutMinutes && w.MinPassword() == core.DefaultMinPassword && w.ReadGroup == d.ReadGroup {
+		w.LockoutMinutes == d.LockoutMinutes && w.MinPassword() == core.DefaultMinPassword && w.ReadGroup == d.ReadGroup && len(w.GatewayGUIACL) == 0 {
 		return nil
 	}
-	return &SharedWebAuth{w.MaxFailedLogins, w.FailedLoginWindowMinutes, w.LockoutMinutes, w.MinPasswordLength, w.ReadGroup}
+	return &SharedWebAuth{w.MaxFailedLogins, w.FailedLoginWindowMinutes, w.LockoutMinutes, w.MinPasswordLength, w.ReadGroup, w.GatewayGUIACL}
 }
 
 func (a *SharedWebAuth) applyTo(w *core.WebConfig) {
 	if a != nil {
 		w.MaxFailedLogins, w.FailedLoginWindowMinutes, w.LockoutMinutes, w.MinPasswordLength, w.ReadGroup =
 			a.MaxFailedLogins, a.FailedLoginWindowMinutes, a.LockoutMinutes, a.MinPasswordLength, a.ReadGroup
+		w.GatewayGUIACL = a.GatewayGUIACL
+	} else {
+		w.GatewayGUIACL = nil // every value the default: nobody
 	}
 }
 

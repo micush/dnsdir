@@ -66,6 +66,7 @@ type Mgmt struct {
 
 	// endSessions signs a user out of the web GUI sessions of this node (set by the web server)
 	endSessions atomic.Pointer[func(user string)]
+	web         atomic.Pointer[web.WebServer] // the web server of this node, for the sign-ins of the others (websessions.go)
 
 	reloadFn  func() error                                                                   // re-read the config file and apply it
 	restartFn func()                                                                         // gracefully re-exec this process
@@ -102,8 +103,10 @@ func (m *Mgmt) Backup() *core.BackupEngine      { return m.backup }
 func (m *Mgmt) WebHandler() http.Handler        { return m.webH }
 
 // AttachWeb is how the web server of this node makes itself known (WebHost).
-func (m *Mgmt) AttachWeb(_ *web.WebServer, endSessions func(user string)) {
+func (m *Mgmt) AttachWeb(ws *web.WebServer, endSessions func(user string)) {
 	m.endSessions.Store(&endSessions)
+	m.web.Store(ws)
+	ws.SetSessionShare(m) // a sign-in holds on every node (websessions.go)
 }
 
 func (m *Mgmt) NodePaused() bool { return m.pausedFn != nil && m.pausedFn() }
@@ -152,7 +155,7 @@ func NewMgmt(confPath, stateDir string, dc *core.DaemonConfig) (*Mgmt, error) {
 	if m.cl, err = cluster.NewCluster(m, dc.Cluster); err != nil {
 		return nil, err
 	}
-	m.cl.SetRoutes(map[string]cluster.PeerHandler{"POST /cluster/proxy": m.peerProxy})
+	m.cl.SetRoutes(map[string]cluster.PeerHandler{"POST /cluster/proxy": m.peerProxy, "POST " + webSessionPath: m.peerWebSession})
 	return m, nil
 }
 

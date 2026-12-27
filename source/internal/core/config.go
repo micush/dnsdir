@@ -1581,6 +1581,10 @@ type WebConfig struct {
 	// --user-password) may have.  0, which is also what an absent key means and what is not written to the file
 	// (so a config that never set it stays readable by older versions), is the default, 8.
 	MinPasswordLength int `json:"min_password_length,omitempty"`
+	// GatewayGUIACL is who may open the GUI on the gateways' addresses (the VIPs and the anycast addresses), on dns.mcp_port:
+	// addresses, networks and host names.  Empty, which is the default, is nobody: DNS clients use those addresses, and what
+	// is not on the list gets a 404 there.  The node's own address (Listen) does not look at it.
+	GatewayGUIACL []string `json:"gateway_gui_acl,omitempty"`
 	// SSOConfig is single sign-on with Google or Microsoft Entra ID (sso.go); its keys are flat in the web block.
 	SSOConfig
 	// LDAPConfig is sign-in with an LDAP directory such as Active Directory (ldap.go); its keys are flat in the web block.
@@ -1655,6 +1659,9 @@ func (w *WebConfig) Validate() error {
 		return err
 	}
 	if err := w.LDAPConfig.ValidateLDAP(); err != nil {
+		return err
+	}
+	if w.GatewayGUIACL, err = normACL("web: gateway_gui_acl", w.GatewayGUIACL); err != nil {
 		return err
 	}
 	if w.MinPasswordLength < 0 || w.MinPasswordLength > maxMinPasswordLength {

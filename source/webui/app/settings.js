@@ -185,6 +185,7 @@ const WEB_FIELDS = [
   { shared: true, k: "failed_login_window_minutes", l: "…within this many minutes", t: "int", max: 10080, def: 1, min: 1 },
   { shared: true, k: "lockout_minutes", l: "Lockout lasts (minutes)", t: "int", max: 10080, def: 15, min: 1 },
   { shared: true, k: "min_password_length", l: "Minimum password length", t: "int", zeroDef: true, def: 8, min: 0, max: 128 },
+  { shared: true, k: "gateway_gui_acl", l: "Allowed on gateway addresses", t: "rows", rows: "guiacl", wide: true },
 ];
 const SSO_FIELDS = [
   { shared: true, k: "sso_base_url", brk: true, l: "Address of this console", t: "text" },

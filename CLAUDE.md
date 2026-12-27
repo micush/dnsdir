@@ -279,7 +279,9 @@ README), so the version and changelog describe the final tree.
 
 - **/mcp on the gateway addresses never affects DNS** (`mcplisten.go`): no VIP or anycast change because of its listeners.
   When `dns.mcp_port` is `dns.doh_port`, the DoH listener serves `/mcp` (`mcpOnDoH`, `serveDoH`) and there is no listener
-  of its own. The GUI's listener refuses a connection that arrived on a gateway address (`noGatewayListener`, `guiBlocked`).
+  of its own. The GUI's listener refuses a connection that arrived on a gateway address (`noGatewayListener`, `guiBlocked`). The GUI
+  is served there by the `/mcp` (or DoH) listener, only to the callers of `web.gateway_gui_acl` (`internal/web/gatewaygui.go`; empty: nobody),
+  everyone else gets a 404; `/dns-query` never looks at that list. Sign-ins hold on every node (`internal/web/sessshare.go`, `websessions.go`).
 
 - The process applies to substantive changes (features, fixes, docs,
   refactors). Pure Q&A that changes nothing on disk needs no version bump.

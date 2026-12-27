@@ -878,7 +878,7 @@ func (c *Cluster) handleJoin(rw http.ResponseWriter, r *http.Request) {
 	}
 	snap := c.Node.Snapshot()
 	// tell the other members now: the joiner calls them (the primary above all) as soon as it has our answer
-	c.broadcast(snap.Peers, "/cluster/peers/add", map[string]any{"peer": peer, "mtls": req.MTLS})
+	c.Broadcast(snap.Peers, "/cluster/peers/add", map[string]any{"peer": peer, "mtls": req.MTLS})
 	core.Infof("cluster: %s (node %s) joined", peer.Addr, peer.NodeID)
 	core.WriteJSON(rw, http.StatusOK, joinResponse{
 		Secret: base64.RawStdEncoding.EncodeToString(c.Node.Secret()), Epoch: snap.Epoch, PrimaryAddr: snap.PrimaryAddr,
@@ -1179,7 +1179,7 @@ func (c *Cluster) RemovePeer(addr, by string) error {
 	}
 	c.Node.RemovePeer(addr)
 	core.Warnf("cluster: %s removed by %s", addr, by)
-	c.broadcast(snap.Peers, "/cluster/peers/remove", map[string]string{"addr": addr})
+	c.Broadcast(snap.Peers, "/cluster/peers/remove", map[string]string{"addr": addr})
 	return nil
 }
 
@@ -1204,7 +1204,7 @@ func (c *Cluster) DeletePeer(addr, by string) error {
 		if !c.Node.UnremovePeer(addr) {
 			return fmt.Errorf("%s is not a member", addr)
 		}
-		c.broadcast(snap.Peers, "/cluster/peers/unremove", map[string]string{"addr": addr})
+		c.Broadcast(snap.Peers, "/cluster/peers/unremove", map[string]string{"addr": addr})
 		core.Warnf("cluster: %s forgotten by %s", addr, by)
 		return nil
 	}
@@ -1212,7 +1212,7 @@ func (c *Cluster) DeletePeer(addr, by string) error {
 		return err
 	}
 	c.Node.UnremovePeer(addr)
-	c.broadcast(others, "/cluster/peers/unremove", map[string]string{"addr": addr})
+	c.Broadcast(others, "/cluster/peers/unremove", map[string]string{"addr": addr})
 	core.Warnf("cluster: %s deleted by %s", addr, by)
 	return nil
 }
@@ -1224,11 +1224,11 @@ func (c *Cluster) UnremovePeer(addr, by string) error {
 	if !c.Node.UnremovePeer(addr) {
 		return fmt.Errorf("%s is not on the removed list", addr)
 	}
-	c.broadcast(c.Node.Snapshot().Peers, "/cluster/peers/unremove", map[string]string{"addr": addr})
+	c.Broadcast(c.Node.Snapshot().Peers, "/cluster/peers/unremove", map[string]string{"addr": addr})
 	return nil
 }
 
-func (c *Cluster) broadcast(peers []ClusterPeer, path string, body any) {
+func (c *Cluster) Broadcast(peers []ClusterPeer, path string, body any) {
 	var wg sync.WaitGroup
 	for _, p := range peers {
 		wg.Add(1)
@@ -1256,7 +1256,7 @@ func (c *Cluster) Leave(by string) error {
 	if snap.Role == RolePrimary && len(snap.Peers) > 0 {
 		core.Warnf("cluster: leaving while primary — promote another member first if the others should keep a primary")
 	}
-	c.broadcast(snap.Peers, "/cluster/peers/remove", map[string]string{"addr": snap.SelfAddr})
+	c.Broadcast(snap.Peers, "/cluster/peers/remove", map[string]string{"addr": snap.SelfAddr})
 	c.LeaveLocal("left by " + by)
 	return nil
 }

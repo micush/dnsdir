@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/netip"
@@ -23,9 +24,10 @@ import (
 // listener of the DNS frontend answers /mcp as well as /dns-query (mcpOnDoH, dnsfront.go).  /mcp is then there exactly
 // while DNS over HTTPS is.
 //
-// The web GUI is not served on any of these addresses: its listener closes a connection that arrived on one before TLS
-// (noGatewayListener, guiBlocked), so the page and the API are reached on the node's own addresses only.  That holds for
-// every gateway in the configuration, paused or not served here included.
+// The same listeners serve the web GUI to the callers of web.gateway_gui_acl, and to nobody while that is empty
+// (web.GatewayGUI; guiOnDoH when the port is DNS over HTTPS's).  The GUI's own listener closes a connection that arrived on a
+// gateway address before TLS (noGatewayListener, guiBlocked): its port answers on the node's own addresses only.  That holds
+// for every gateway in the configuration, paused or not served here included.
 //
 // DNS never depends on the MCP listeners: one that cannot be bound is logged and shown on Configure ▸ Settings ▸
 // Monitoring ▸ MCP, and the node keeps its VIPs and keeps announcing its anycast addresses.
@@ -49,7 +51,7 @@ func GuiBlocked(dc *DaemonConfig, a netip.Addr) bool {
 	return gatewayAddrs(dc)[a.Unmap()]
 }
 
-// noGatewayListener hands the GUI no connection that came in on a gateway address: it is closed at once.
+// noGatewayListener hands the GUI's own port no connection that came in on a gateway address: it is closed at once.
 type NoGatewayListener struct {
 	net.Listener
 	Blocked func(netip.Addr) bool `json:"-"`
@@ -106,9 +108,12 @@ func GetMCPListenState() McpListenState {
 // mcpOnDoH answers /mcp on the DoH listeners while dns.mcp_port is dns.doh_port (nil otherwise).
 var McpOnDoH atomic.Pointer[http.HandlerFunc]
 
-// serveMCPOnDoH answers /mcp on a DoH listener: that server's deadlines are a DNS query's, so they are moved to those of
-// the MCP listener first.
-func serveMCPOnDoH(h http.HandlerFunc, rw http.ResponseWriter, r *http.Request) {
+// GuiOnDoH answers every path but /mcp and /dns-query on the DoH listeners meanwhile: the GUI, for those who may have it there.
+var GuiOnDoH atomic.Pointer[http.HandlerFunc]
+
+// serveOnDoH answers /mcp or the GUI on a DoH listener: that server's deadlines are a DNS query's, so they are moved to those
+// of the MCP listener, which are the GUI's too, first.
+func serveOnDoH(h http.HandlerFunc, rw http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(rw)
 	_ = rc.SetReadDeadline(time.Now().Add(60 * time.Second))
 	_ = rc.SetWriteDeadline(time.Now().Add(90 * time.Second))
@@ -118,3 +123,18 @@ func serveMCPOnDoH(h http.HandlerFunc, rw http.ResponseWriter, r *http.Request) 
 // mcpBeforeReload is run by Supervisor.Reload with the new configuration before the DNS frontends are started again, so
 // a port /mcp gives up (to DNS over HTTPS) is free by the time DoH binds it.
 var McpBeforeReload atomic.Pointer[func(*DaemonConfig)]
+
+// StopServing lets go of a server's listening sockets, and gives the answers it is still writing a moment to finish: a setting
+// saved through an address may restart the very listener the page came by.  It returns at once: the port
+// is free when Serve has returned.
+func StopServing(srv *http.Server) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), stopServingFor)
+		defer cancel()
+		if srv.Shutdown(ctx) != nil {
+			srv.Close()
+		}
+	}()
+}
+
+const stopServingFor = 10 * time.Second

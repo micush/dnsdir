@@ -751,7 +751,7 @@ const sharedTag = (f) => (f.shared && state.clustered
 // not complete (outlined and not saved), empty: text for no rows}.
 const rowClips = {};
 // the short lists (a handful of rows) have no filter box and no paging; the long ones (clients, domains, users) do
-const SMALL_TABLES = new Set(["ldapservers", "servers", "fallback", "neighbors", "morevip4", "morevip6", "community", "snmpacl", "metricsacl", "mcpacl", "queries", "exempt"]);
+const SMALL_TABLES = new Set(["ldapservers", "servers", "fallback", "neighbors", "morevip4", "morevip6", "community", "snmpacl", "metricsacl", "guiacl", "mcpacl", "queries", "exempt"]);
 function rowTable(spec, lines) {
   const N = spec.cols.length;
   const small = SMALL_TABLES.has(spec.key);
@@ -822,7 +822,7 @@ function rowTable(spec, lines) {
       empty.textContent = vis.length ? "" : `${testing.name} is in no row, so Fast Lane narrows it.`;
       return;
     }
-    empty.textContent = data.length ? "No rows match the filter." : (spec.empty || "No rows.") + " Right-click here ▸ Add row.";
+    empty.textContent = data.length ? "No rows match the filter." : (spec.empty || "No rows.") + " Right-click here ▸ Add.";
   }
   function moveTo(row, target, after) {
     if (row === target) return;
@@ -1012,6 +1012,7 @@ const ROW_TABLES = {
   community: { ...oneCol("community", "Community string", "", "No community strings: SNMP is off."), format: (c) => [c[0]] },
   snmpacl: oneCol("snmpacl", "Address or network", "10.1.0.0/24, 192.0.2.5, 2001:db8::/32", "Nobody may ask."),
   metricsacl: oneCol("metricsacl", "Address or network", "10.1.0.0/24, 192.0.2.5, 2001:db8::/32", "Nobody may read /metrics."),
+  guiacl: oneCol("guiacl", "Address or network", "10.1.0.0/24, 192.0.2.5, 2001:db8::/32", "Nobody may open the GUI there."),
   allowdomains: oneCol("allowdomains", "Domain", "example.com", "No always-allowed names."),
   fastlaneexclude: oneCol("fastlaneexclude", "Domain", "example.com, or =www.example.com", "No names are left out."),
   allowedclients: oneCol("allowedclients", "Network", "10.0.0.0/8, 192.168.1.5, 2001:db8::/32", "No restriction: every client may use the proxy."),

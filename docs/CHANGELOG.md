@@ -1,5 +1,36 @@
 # Changelog
 
+## [v697] - 2026-12-26 — The GUI on the gateways' addresses, for a list of callers
+
+### Added
+- **The GUI on the VIPs and the anycast addresses**, at `https://ADDRESS/` on the port of `/mcp` (`dns.mcp_port`, 443), for the addresses, networks
+  and host names in **Configure ▸ Web GUI ▸ General ▸ Allowed on gateway addresses** (`web.gateway_gui_acl`, shared by the cluster, at most 64).
+  The list is empty by default, which is nobody: nothing changes until a row is added. Anyone who is not on it gets the plain 404 of a path that
+  does not exist, for the pages, the scripts, the sign-in and the API. The address is that of the connection, not a header's; it is looked at with
+  every request, so taking a row off ends its use at once, signed in or not. Host names are looked up again every minute, in the background.
+- When `mcp_port` is `doh_port`, the DNS-over-HTTPS listeners serve `/dns-query`, `/mcp` and the GUI, with the certificate of DNS over HTTPS.
+  `/dns-query` and `/mcp` do not look at the list. The GUI's own port still refuses a connection to a gateway address, and a node's own address
+  does not look at the list.
+- **A sign-in holds on every node of the cluster**, as in the other apps (`POST /cluster/websession`): a sign-in, a sign-out and use are passed on over
+  the signed cluster channel, as the hash of the cookie, and a node that is handed a cookie it does not know asks the others.
+
+### Changed
+- A DNS-over-HTTPS or `/mcp` listener that is restarted lets go of its port at once and gives the answers it is writing up to 10 seconds. Before,
+  a setting saved through such an address could have its own reply cut off.
+- An empty table says *Right-click here ▸ Add*, which is what the menu says.
+
+### Verified
+- `gofmt`, `go vet`, `go test -race ./...`, `CGO_ENABLED=0` vet; builds for linux/amd64, arm64, arm, 386 and riscv64; `node --check`.
+- Two clustered nodes and a client in network namespaces, DNS over HTTPS and `/mcp` both on 443, with Chromium and a PAM sign-in: the row added on the
+  page of one node reached the other; the listed address had the GUI at the VIP, another one 404; the node serving the page was stopped and the same
+  sign-in went on at the other node; `mcp_port` moved to 8443 and back, and DoT switched on, each saved through the listener it restarted; the row taken
+  away while signed in gave 404. A client that is not on the list asked 1,415 DNS-over-HTTPS queries meanwhile, all answered.
+
+### Not verified
+- An anycast address announced to a real router; IPv6 on the wire (tested in a unit test); single sign-on through a gateway address (the provider
+  sends the browser to **Address of this console**, so that has to be the address used); a cluster of mixed versions with the list set: set it once
+  every node runs v697.
+
 ## [v696] - 2026-12-26 — Drag the charts back in time
 
 ### Added

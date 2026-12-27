@@ -17,7 +17,8 @@ func SessKey(tok string) string {
 	return hex.EncodeToString(h[:])
 }
 
-type sessionRec struct {
+// SessionRec is a session as it is kept on disk and handed to the other nodes (sessshare.go).
+type SessionRec struct {
 	Key     string `json:"k"`
 	User    string `json:"u"`
 	CSRF    string `json:"c"`
@@ -39,7 +40,7 @@ func (w *WebServer) loadSessions() {
 	if err != nil {
 		return
 	}
-	var recs []sessionRec
+	var recs []SessionRec
 	if json.Unmarshal(b, &recs) != nil {
 		return
 	}
@@ -67,9 +68,9 @@ func (w *WebServer) saveSessions() {
 		return
 	}
 	w.Mu.Lock()
-	recs := make([]sessionRec, 0, len(w.Sessions))
+	recs := make([]SessionRec, 0, len(w.Sessions))
 	for k, s := range w.Sessions {
-		recs = append(recs, sessionRec{Key: k, User: s.User, CSRF: s.Csrf, Created: s.Created.Unix(), Last: s.Last.Unix(), RO: s.ReadOnly, IP: s.Ip, SSO: s.sso, SSOProv: s.ssoProv, LDAP: s.ldap})
+		recs = append(recs, SessionRec{Key: k, User: s.User, CSRF: s.Csrf, Created: s.Created.Unix(), Last: s.Last.Unix(), RO: s.ReadOnly, IP: s.Ip, SSO: s.sso, SSOProv: s.ssoProv, LDAP: s.ldap})
 	}
 	w.Mu.Unlock()
 	b, _ := json.Marshal(recs)

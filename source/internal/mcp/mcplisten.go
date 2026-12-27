@@ -91,8 +91,18 @@ func setMCPListenState(st core.McpListenState) {
 var failAll = netip.Addr{}
 
 type gwListener struct {
-	srv *http.Server
-	ln  net.Listener
+	srv  *http.Server
+	ln   net.Listener
+	done chan struct{} // closed when it serves no more, so the port is free
+}
+
+// stop lets go of the port; answers still being written get a moment to finish.
+func (l *gwListener) stop() {
+	core.StopServing(l.srv)
+	select {
+	case <-l.done:
+	case <-time.After(time.Second):
+	}
 }
 
 // mcpGateways keeps one /mcp listener per gateway address.
@@ -149,6 +159,7 @@ func (g *McpGateways) Stop() {
 	g.closeAllLocked()
 	g.failed = map[netip.Addr]string{}
 	core.McpOnDoH.Store(nil)
+	core.GuiOnDoH.Store(nil)
 	g.shared = false
 	g.publishLocked(nil)
 	g.Mu.Unlock()
@@ -156,14 +167,15 @@ func (g *McpGateways) Stop() {
 
 func (g *McpGateways) closeAllLocked() {
 	for a, l := range g.Ls {
-		l.srv.Close()
+		l.stop()
 		delete(g.Ls, a)
 	}
 }
 
 func (g *McpGateways) handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/mcp", g.w.ServeMCP) // nothing else: the GUI is not served here
+	mux.HandleFunc("/mcp", g.w.ServeMCP)
+	mux.HandleFunc("/", g.w.GatewayGUI()) // a 404 for whoever is not on web.gateway_gui_acl
 	return mux
 }
 
@@ -215,9 +227,12 @@ func (g *McpGateways) reconcileWith(dc *core.DaemonConfig) {
 		if shared {
 			h := http.HandlerFunc(g.w.ServeMCP)
 			core.McpOnDoH.Store(&h)
+			gui := g.w.GatewayGUI()
+			core.GuiOnDoH.Store(&gui)
 			core.Infof("mcp: answering on the DNS-over-HTTPS listeners (port %d) of the gateway addresses", port)
 		} else {
 			core.McpOnDoH.Store(nil)
+			core.GuiOnDoH.Store(nil)
 		}
 	}
 	if shared {
@@ -241,7 +256,7 @@ func (g *McpGateways) reconcileWith(dc *core.DaemonConfig) {
 	}
 	for a, l := range g.Ls {
 		if !wanted[a] {
-			l.srv.Close()
+			l.stop()
 			delete(g.Ls, a)
 			core.Infof("mcp: stopped listening on %s", net.JoinHostPort(a.String(), strconv.Itoa(g.port)))
 		}
@@ -324,8 +339,11 @@ func (g *McpGateways) listen(a netip.Addr) (*gwListener, error) {
 		MaxHeaderBytes:    16 << 10,
 		ErrorLog:          log.New(io.Discard, "", 0),
 	}
+	done := make(chan struct{})
 	go func() {
-		if err := srv.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		err := srv.ServeTLS(ln, "", "")
+		close(done)
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			core.Errorf("mcp: listener on %s stopped: %v", ln.Addr(), err)
 			g.Mu.Lock()
 			if g.Ls[a] != nil && g.Ls[a].srv == srv {
@@ -335,5 +353,5 @@ func (g *McpGateways) listen(a netip.Addr) (*gwListener, error) {
 			g.Mu.Unlock()
 		}
 	}()
-	return &gwListener{srv: srv, ln: ln}, nil
+	return &gwListener{srv: srv, ln: ln, done: done}, nil
 }

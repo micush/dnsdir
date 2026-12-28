@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: Operate ▸ DNS Cache, the answer cache of one node as a tree.  (CLI: --cache-show, --cache-add, --cache-delete)
+// DNSDirector web GUI: Operate ▸ DNS Cache, the answer cache of one node as a tree.  (CLI: --cache-show, --cache-add, --cache-delete)
 
 VIEWS.opdns = (() => {
   const STEP = 200, MAX = 5000;

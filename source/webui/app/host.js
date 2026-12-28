@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: the host page.
+// DNSDirector web GUI: the host page.
 
 const csvNum = (v) => (typeof v === "number" && isFinite(v) ? Math.round(v * 1000) / 1000 : "");
 

@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: the history page.
+// DNSDirector web GUI: the history page.
 
 // ── History  (CLI: --versions, --version-show/-diff/-snapshot/-restore/-export, --config-import) ──
 VIEWS.history = (() => {

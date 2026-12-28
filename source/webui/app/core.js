@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: what every page shares (state, the API, drawing helpers, the shell, sign-in).  No framework, no
+// DNSDirector web GUI: what every page shares (state, the API, drawing helpers, the shell, sign-in).  No framework, no
 // innerHTML: every value from the server goes through textContent, so nothing it returns can inject markup.
 //
 // The GUI is classic scripts that share one global scope, loaded in order by index.html:
@@ -287,6 +287,12 @@ function showLogin(message) {
       } catch (ex) {
         pass.value = "";
         const d = ex.data || {};
+        if (ex.status === 401 || ex.status === 429) {   // a wrong name or password, not a server that is busy or away
+          const card = form.closest(".card");
+          card.classList.remove("shake");
+          void card.offsetWidth;   // starts it again
+          card.classList.add("shake");
+        }
         if (ex.status === 429 && d.retry_after) { lockFor(d.retry_after); return; }
         err.textContent = ex.message;
         err.classList.remove("hidden");
@@ -301,8 +307,7 @@ function showLogin(message) {
   const ssoBox = h("div", { class: "sso-buttons hidden" });
   root.append(h("div", { class: "login-wrap" }, h("div", { class: "login" },
     h("div", { class: "card" }, h("div", { class: "body" },
-      h("h1", {}, "AnyName DNS Director"),
-      h("p", { class: "sub" }, "Sign in with your system account"),
+      h("h1", {}, "DNSDirector"),
       err, form, ssoBox)))));
   user.focus();
   // back from a failed single sign-on: say why
@@ -426,7 +431,7 @@ function showShell() {
     h("div", { class: "nav-items hidden" },
       items.map(([id, label]) => h("button", { type: "button", class: "nav-item", "data-tab": id, onclick: () => selectTab(id) }, label)))));
   const nav = h("nav", { class: "side", "aria-label": "Sections" },
-    h("div", { class: "mark" }, h("div", { class: "brand" }, "AnyName DNS Director"),
+    h("div", { class: "mark" }, h("div", { class: "brand" }, "DNSDirector"),
       h("div", { class: "muted small" }, "v" + s.version + (s.hostname && s.hostname.toLowerCase() !== "dnsdir" ? " · " + s.hostname : ""))),
     h("div", { class: "nav-section" }, groups),
     themeToggle(),
@@ -1302,7 +1307,7 @@ const certificateView = (DNSCERT) => {
             try { await api("POST", API + "/csr", { cn: cn.value.trim(), dns: lines(names), ips: lines(ips) }); say(status, "ok", "Request created."); await load(); } catch (e) { fail(status)(e); }
           } }, "Create request")), csrBox),
         fold(DNSCERT ? "Go back to the GUI's certificate" : "Go back to the automatic certificate",
-          h("p", { class: "hint" }, DNSCERT ? "Without a certificate of its own, DNS over TLS and HTTPS present the GUI's." : "AnyName can make its own certificate. Browsers do not trust it, but connections are still encrypted."),
+          h("p", { class: "hint" }, DNSCERT ? "Without a certificate of its own, DNS over TLS and HTTPS present the GUI's." : "DNSDirector can make its own certificate. Browsers do not trust it, but connections are still encrypted."),
           h("div", { class: "toolbar" },
             h("button", { class: "btn warn", type: "button", onclick: async () => {
               if (!confirm(DNSCERT ? "Stop using the uploaded certificate and present the GUI's again?" : "Stop using the uploaded certificate and go back to the automatic one?")) return;

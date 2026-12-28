@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: the settings page.
+// DNSDirector web GUI: the settings page.
 
 // ── configuration  (CLI: --show-config, --configure) ──────────────────────
 const LB = ["roundrobin", "weighted", "hostpinned", "failover"];

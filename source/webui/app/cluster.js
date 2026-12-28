@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: the cluster page.
+// DNSDirector web GUI: the cluster page.
 
 // ── Cluster  (CLI: --cluster-status/-token/-join/-promote/-remove/-unremove/-leave/-sync) ──
 VIEWS.cluster = (() => {

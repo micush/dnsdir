@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: the anycaststatus page.
+// DNSDirector web GUI: the anycaststatus page.
 
 // ── Anycast, Monitor  (CLI: --bgp, --ospf) ──────────────────────────────────────────────
 VIEWS.anycaststatus = (() => {

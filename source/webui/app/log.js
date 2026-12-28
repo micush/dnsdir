@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: the log page.
+// DNSDirector web GUI: the log page.
 
 // ── Log, Monitor  (CLI: --log) ───────────────────────────────────────────────
 VIEWS.log = (() => {

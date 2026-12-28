@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AnyName DNS Director uninstaller.
+# DNSDirector uninstaller.
 #
 #   sudo dnsdir-uninstall [--purge] [--remove-group] [-y] [--dry-run]
 #
@@ -37,7 +37,7 @@ run()  { if [ "$DRY" = 1 ]; then printf '    [dry-run] %s\n' "$*"; return 0; fi;
 
 usage() {
   cat <<EOT
-AnyName DNS Director uninstaller
+DNSDirector uninstaller
 
 Usage: sudo dnsdir-uninstall [options]
 
@@ -79,9 +79,9 @@ fi
 HAVE_SYSTEMD=0
 if have "$SYSTEMCTL" && { [ -d /run/systemd/system ] || [ -n "${DNSDIR_FORCE_SYSTEMD:-}" ]; }; then HAVE_SYSTEMD=1; fi
 
-[ -e "$BIN" ] || [ -d "$SHARE" ] || [ -e "$UNIT" ] || { echo "AnyName does not appear to be installed."; exit 0; }
+[ -e "$BIN" ] || [ -d "$SHARE" ] || [ -e "$UNIT" ] || { echo "DNSDirector does not appear to be installed."; exit 0; }
 
-step "This will remove AnyName"
+step "This will remove DNSDirector"
 info "service $UNIT_NAME, $BIN, $SHARE, $BIN_DIR/dnsdir-uninstall"
 info "leftover dnsdir<group>.<slot> network interfaces and the control socket"
 if [ "$PURGE" = 1 ]; then
@@ -199,7 +199,7 @@ elif getent group "$RO_GROUP" >/dev/null 2>&1; then
   info "kept group $RO_GROUP (use --remove-group to delete it)"
 fi
 
-step "AnyName removed"
+step "DNSDirector removed"
 [ -f "$CONF_DIR/dnsdir.conf" ] && info "your config is still at $CONF_DIR/dnsdir.conf"
 [ -f "$LEGACY_CONF_DIR/ddgw.conf" ] && info "your config is still at $LEGACY_CONF_DIR/ddgw.conf"
 exit 0

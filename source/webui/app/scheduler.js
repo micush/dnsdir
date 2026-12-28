@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: the scheduler page.
+// DNSDirector web GUI: the scheduler page.
 
 VIEWS.scheduler = (() => {
   let status, box, last = "", clip = null;

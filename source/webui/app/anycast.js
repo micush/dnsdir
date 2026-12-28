@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: the anycast page.
+// DNSDirector web GUI: the anycast page.
 
 // ── Anycast, Configure  (CLI: --asn, --router-id, --bgp-neighbor-add/-del) ──────
 VIEWS.anycast = (() => {

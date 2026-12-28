@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: the users page.
+// DNSDirector web GUI: the users page.
 
 // ── Users  (CLI: --users, --user-add, --user-passwd, --user-expiry, --user-del) ──
 VIEWS.usersLocal = (() => {

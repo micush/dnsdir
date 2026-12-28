@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: the dns page.
+// DNSDirector web GUI: the dns page.
 
 const fmtMs = (n) => (n == null ? "–" : Number(n).toFixed(2));
 

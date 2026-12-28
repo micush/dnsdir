@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: the gateways page.
+// DNSDirector web GUI: the gateways page.
 
 function vmacTestPopup(gid, label) {
   const out = h("div", { class: "vmac-out", "aria-live": "polite" }, h("p", {}, "Testing… this takes a few seconds."));

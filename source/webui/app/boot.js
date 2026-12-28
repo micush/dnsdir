@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: starts the page once every script is loaded.
+// DNSDirector web GUI: starts the page once every script is loaded.
 
 // ── boot ──────────────────────────────────────────────────────────────────
 (async () => {

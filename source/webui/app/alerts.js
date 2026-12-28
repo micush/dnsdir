@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: the alerts page.
+// DNSDirector web GUI: the alerts page.
 
 // Configure ▸ General, Gateway groups, DNS proxy, Web GUI and Cluster: one page each, all made from the one form
 // (every page shows its own panel and saves through the same call).

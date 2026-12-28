@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: the topology page.
+// DNSDirector web GUI: the topology page.
 
 // Topology  (CLI: dnsdir --canvas …)
 // One tab per gateway.  Circle = the gateway and its shared address, squares =
@@ -883,7 +883,7 @@ VIEWS.topology = (() => {
     else items.push(["Pause" + (noun ? " " + noun : ""), null, "", subs(true), whyNot || ""]);
     return items;
   };
-  // Add ▸ Anycast address / DNS server (or NTP server) / Node (one item per node that was removed from the gateway) / AnyName address (ntpdir, with AnyName on the host)
+  // Add ▸ Anycast address / DNS server (or NTP server) / Node (one item per node that was removed from the gateway) / DNSDirector address (ntpdir, with DNSDirector on the host)
   const addGwItem = (g) => ["Add", null, "", [
     ...(g.piggyback ? [] : [["Anycast address", () => anycastForm(g)]]),
     ["DNS server", () => serverForm(g)],

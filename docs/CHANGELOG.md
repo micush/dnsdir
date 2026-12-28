@@ -1,5 +1,27 @@
 # Changelog
 
+## [v700] - 2026-12-28 — Product names, the short ones
+
+### Changed
+- The short names of DNSDirector, NTPDirector and NetworkDirector, and those written with a space, are gone too: every text says the one name.
+
+### Added
+- The sign-in window shakes when the name or the password is wrong, but not where the system asks for less motion.
+
+### Verified
+- `gofmt`, `go vet`, `go test ./...`, builds for linux/amd64, arm64, arm, 386 and riscv64, `node --check`, and the sign-in page in Chrome.
+
+## [v699] - 2026-12-28 — Product names
+
+### Changed
+- The products are called **DNSDirector**, **NTPDirector** and **NetworkDirector** everywhere, not by their longer names, older entries here included. This is one of them: the console, the installer, the help and the MCP server say the new name.
+
+### Removed
+- The line *Sign in with your system account* on the sign-in page.
+
+### Verified
+- `gofmt`, `go vet`, `go test ./...`, builds for linux/amd64, arm64, arm, 386 and riscv64, `node --check`, and the sign-in page in Chrome.
+
 ## [v698] - 2026-12-27 — No secrets in the change summaries
 
 ### Fixed
@@ -381,8 +403,8 @@ Not ported (indir-only): the topology Recheck item and the combined filter/searc
   - `internal/web`: the management GUI, sign-in, sessions and the relay (3,082 lines, 22 tests).
   - `internal/mcp`: the MCP endpoint, its 34 tools and its listeners on the gateway addresses (1,699 lines, 3 tests).
   - `main` in `source/`: the CLI, the management layer (`Mgmt`), the status server, alerts and the scheduler (249 tests that need a whole node).
-- **There is no separate collector package.** Serving DNS is what the gateway engines do, and the supervisor drives it, so it lives in `core`, as in AnyTime v238.
-- **Lower packages no longer reach up.** Before the move, each place where lower code used higher code was replaced with an interface or a hook. These are the same as in AnyTime v238, FileDirector v120, FlowDirector v57, LogDirector v52 and Network Director v250, plus one of dnsdir's own:
+- **There is no separate collector package.** Serving DNS is what the gateway engines do, and the supervisor drives it, so it lives in `core`, as in NTPDirector v238.
+- **Lower packages no longer reach up.** Before the move, each place where lower code used higher code was replaced with an interface or a hook. These are the same as in NTPDirector v238, FileDirector v120, FlowDirector v57, LogDirector v52 and NetworkDirector v250, plus one of dnsdir's own:
   - the cluster uses `ClusterHost`, which `Mgmt` fills in; dnsdir's version also hands over the DNS certificate, the ACME state and a gateway's cache for warming;
   - the web server uses `WebHost` and `StatusHost`;
   - the ACME manager uses `ACMEHost`: whether this node is the one that orders, the Scheduler's renewal task, and the certificate of each target;
@@ -423,7 +445,7 @@ Not ported (indir-only): the topology Recheck item and the combined filter/searc
 ## [v674] - 2026-11-28 — MCP answers on the gateway addresses, and the GUI no longer does
 
 ### Changed
-- **Every node now also answers MCP on every address its gateways carry:** the VIPs, the further shared addresses and the anycast addresses. The port is 443 by default, set by `mcp_port` in the shared `dns` block (Configure ▸ Monitoring ▸ MCP ▸ Port). A client pointed at `https://VIP/mcp` keeps working when a node is down. FileDirector, FlowDirector, LogDirector, Network Director and AnyTime (v240) already work this way.
+- **Every node now also answers MCP on every address its gateways carry:** the VIPs, the further shared addresses and the anycast addresses. The port is 443 by default, set by `mcp_port` in the shared `dns` block (Configure ▸ Monitoring ▸ MCP ▸ Port). A client pointed at `https://VIP/mcp` keeps working when a node is down. FileDirector, FlowDirector, LogDirector, NetworkDirector and NTPDirector (v240) already work this way.
   - Normally each address has a listener of its own that serves `/mcp` and nothing else (the page, the API, `/metrics` and `/dns-query` all answer 404 there). It is bound with `IP_FREEBIND`, so it is ready before an address moves to the node, and follows the configuration every few seconds. A gateway paused on the node, paused everywhere, or not served by the node gets no listener. The access list and keys are the same as before.
   - `/mcp` on each node's GUI port works as before.
 - **Sharing the DNS-over-HTTPS port.** When `mcp_port` is `doh_port` (both 443, say), there is one listener per address, not two: the DoH listener answers `/mcp` beside `/dns-query`. `/mcp` then answers exactly where and while DoH does, with the DNS certificate. On that listener an `/mcp` request gets the MCP listener's time limits (60 s to read, 90 s to write) instead of a DNS query's 10 s. Switching into sharing frees the port before the DoH listeners start, so DoH never fails to bind. Switching out binds `/mcp`'s own listeners on the next round, once DoH has let go.
@@ -859,7 +881,7 @@ Not ported (indir-only): the topology Recheck item and the combined filter/searc
 ## [v647] - 2026-11-14 — Certificate page: no description text, equal-sized boxes, "shared" tag
 
 ### Changed
-- Web GUI ▸ Certificates ▸ "Upload your own certificate", same change as MCP Network Director v156 and v157: the paragraph under the heading is gone (the same facts — used from the next connection, no restart, nobody signed out, copied to every cluster node — are already in the page's help topic), and the **Certificate** and **Private key** boxes are the same size (both 7 rows; the key box was already 7).
+- Web GUI ▸ Certificates ▸ "Upload your own certificate", same change as NetworkDirector v156 and v157: the paragraph under the heading is gone (the same facts — used from the next connection, no restart, nobody signed out, copied to every cluster node — are already in the page's help topic), and the **Certificate** and **Private key** boxes are the same size (both 7 rows; the key box was already 7).
 - The **Certificate** and **Private key** labels carry the same "shared" tag as the other cluster-wide fields (`sharedTag`, shown only when the node is in a multi-node cluster), because the certificate is replicated from the primary.
 - Nothing changed in how the certificate is installed or shared. No Go change.
 
@@ -875,7 +897,7 @@ Not ported (indir-only): the topology Recheck item and the combined filter/searc
 - A primary that restarts into an update still hands the primary role to another member first, but now the role is only lent: the node that was primary when the update began is remembered as its home (`primaryHome`, the file `update/primary_home` in the state directory, carried by the hand-over announcement so it follows the role from node to node in a rolling update, and a node that has to hand the role on prefers the home). When the update is over, the node that holds the role gives it back (`returnPrimaryHome`, run by every sync): nothing queued, nothing installing or restarting, with auto-update every reachable member on the same version (or failed), the home up, not paused and not failed, all for 30 seconds in a row.
 - The home is forgotten when its update failed (the role stays where it is, a warning is logged), when it is no longer a member, after 12 hours, and on any promotion by hand or by failover. A restart, shut down, power action, scheduled task or backup restore hands the role over as before and leaves it where it lands.
 - The announcement of a new primary has an optional `home` field; older nodes ignore it, so a cluster in the middle of the upgrade works as before (the role stays where it lands until every node runs this version).
-- `CLAUDE.md`, the README and the cluster help say that promotion is still never automatic, apart from this planned, administrator-started hand-over and its return. Same change as MCP Network Director v154.
+- `CLAUDE.md`, the README and the cluster help say that promotion is still never automatic, apart from this planned, administrator-started hand-over and its return. Same change as NetworkDirector v154.
 
 ### Verified
 - `TestPrimaryReturnsHomeAfterUpdate` (two in-process nodes), `TestPrimaryHomeSurvivesARollingUpdate` (three nodes, two hand-overs in a row, the role ends at the first node) and `TestPrimaryReturnTarget` (each condition, and the home preferred as successor). Full `go test -race`, `gofmt`, `go vet`, no-cgo vet and tests, cross-compiles.
@@ -886,7 +908,7 @@ Not ported (indir-only): the topology Recheck item and the combined filter/searc
 ## [v645] - 2026-11-10 — Back up to the cluster nodes in one step; a BGP neighbor's address can be changed
 
 ### Added
-- Configure ▸ Backup ▸ Servers ▸ **Use the cluster nodes** (shown in a cluster) and `dnsdir --backup-cluster` (`POST /api/backup/cluster`), as in MCP Network Director v118. One press replaces doing this by hand on every node: each node makes itself a local account `dnsdirbackup` (no password, key only), a directory `backups` in its home, and an `authorized_keys` with the backup keys of all the nodes; every node is then added to the shared list of servers. No password is typed or kept.
+- Configure ▸ Backup ▸ Servers ▸ **Use the cluster nodes** (shown in a cluster) and `dnsdir --backup-cluster` (`POST /api/backup/cluster`), as in NetworkDirector v118. One press replaces doing this by hand on every node: each node makes itself a local account `dnsdirbackup` (no password, key only), a directory `backups` in its home, and an `authorized_keys` with the backup keys of all the nodes; every node is then added to the shared list of servers. No password is typed or kept.
 - The keys are added as `restrict,command="internal-sftp"`: file transfer only, no shell command. The account has a real shell (`/bin/sh`) because many SSH servers start SFTP through the account's shell.
 - It can be pressed again: what is already there is left alone. A node that does not answer is named in red beside the button (and by the CLI, which then exits 1).
 - `POST /api/backup/provision` is what a node sends the others (the keys to authorize), through the cluster's signed relay; refused for read-only users like every other change.
@@ -907,7 +929,7 @@ Not ported (indir-only): the topology Recheck item and the combined filter/searc
 - Live, as root in the sandbox: a real `sshd`, two real daemons clustered on 127.0.0.1 and 127.0.0.2. `--backup-cluster` on the replica: the account was made with password field `*`, `.ssh` 700, `authorized_keys` 600 with both nodes' keys, `backups` 700; both nodes' config files got the two servers. `--backup-now` on both: each archive arrived and `--backup-status` shows success on both servers. `ssh … id` with a node's key answers "This service allows sftp connections only".
 
 ### Not verified
-- The page was not opened in a browser for this version: the button, the neighbor address box and the password box are the same code as in MCP Network Director, where they were driven in headless Chromium against real daemons. Here only `node --check` and the API/CLI were run.
+- The page was not opened in a browser for this version: the button, the neighbor address box and the password box are the same code as in NetworkDirector, where they were driven in headless Chromium against real daemons. Here only `node --check` and the API/CLI were run.
 - The two daemons ran on one host and shared one account; making the account on a separate machine through the relay was not run. Only Ubuntu's OpenSSH and `useradd` were used; RHEL-family hosts and an `sshd` with `AllowUsers`/`AllowGroups` were not tried.
 - A node that is down during the run, and a cluster of more than 8 nodes (the list holds 8 servers), were not run.
 - BGP: no FRR session was watched moving to the new address.
@@ -970,7 +992,7 @@ Not ported (indir-only): the topology Recheck item and the combined filter/searc
 ### Not verified
 - Against a live daemon. Copy key, Replace key and Add key were not clicked through; the page error *Cannot read properties of undefined (reading 'status')* in the browser run comes from the mock (the same error appears with v639's own `app.js`).
 
-## [v639] - 2026-11-06 — MCP keys can be shown again, as in the MCP Network Director
+## [v639] - 2026-11-06 — MCP keys can be shown again, as in the NetworkDirector
 
 ### Changed
 - **Configure ▸ Monitoring ▸ MCP ▸ Keys: the key is kept and can be read back.** It used to be made once, shown once in a window and kept only as its SHA-256 hash. It is now kept in the `dns` block beside its hash (so in the cluster and the configuration history too), as netdir does: the table has a **Key** column with the key in a password box and the eye to show it, and the row menu has **Copy key** and **Replace key** (a new key under the same name and access; whatever used the old one is refused from the next save). The hash is still what a request is checked against. The key is still never shown to an MCP caller or to a read-only account (`key` is already one of the secret keys both hide). A key made before this release has only its hash and cannot be shown: its box reads *not kept: Replace key*.
@@ -1361,8 +1383,8 @@ Not ported (indir-only): the topology Recheck item and the combined filter/searc
 ### Changed
 - **The Neighbor discovery setting is authoritative.** Before, dnsdir only ever stopped an lldpd it had started itself and left any other running, so an lldpd started by its package (Debian starts it on install) or by hand kept running with LLDP off, and the box did nothing about it. Now, on every node: **on** → lldpd is enabled and running; **off** → lldpd is stopped and disabled, whoever started it. The minute check (`lldpWatch`) applies it again, so an lldpd installed, started or stopped behind dnsdir's back follows the setting within a minute. `applyLLDP` now looks at `systemctl is-enabled` too, so an lldpd that is only running, or only enabled at boot, is set right.
 - **Upgrading:** LLDP is off by default, so a node that already ran lldpd (installed by hand before this feature) has it stopped and disabled when it starts this version, until LLDP is switched on in Configure ▸ Settings ▸ General ▸ Neighbor discovery.
-- `/etc/lldpd.d/dnsdir.conf` now only says "LLDP is on here" (written while on, removed when off); the uninstaller still stops lldpd when it is there and never removes the package. The page and `--lldp` no longer have the *started outside (dnsdir) (left alone)* state or *started by AnyTime*.
-- **AnyName decides on a host with AnyTime too** (unchanged), now without looking at ntpdir's file: its own setting is applied, whoever started lldpd.
+- `/etc/lldpd.d/dnsdir.conf` now only says "LLDP is on here" (written while on, removed when off); the uninstaller still stops lldpd when it is there and never removes the package. The page and `--lldp` no longer have the *started outside (dnsdir) (left alone)* state or *started by NTPDirector*.
+- **DNSDirector decides on a host with NTPDirector too** (unchanged), now without looking at ntpdir's file: its own setting is applied, whoever started lldpd.
 - Help, README, installer and uninstaller comments say so.
 
 ### Verified
@@ -1376,9 +1398,9 @@ Not ported (indir-only): the topology Recheck item and the combined filter/searc
 ## [v612] - 2026-10-30 — LLDP: Configure ▸ Settings ▸ General ▸ Neighbor discovery, the switch port of each interface on Monitor ▸ Node, lldpd in the installer
 
 ### Added
-- **Neighbor discovery (LLDP)** (`lldp.go`): a **Neighbor discovery** card on Configure ▸ Settings ▸ General with **Run LLDP (lldpd) on every node** (`lldp` in the shared `dns` block, omitted while off so the shared hash of a cluster that never used it is unchanged; **off by default**, because LLDP tells the segment the host's name, OS and addresses). On: every node runs lldpd; off: each node stops the lldpd it started. Beside the box, for the node looked at: **ACTIVE**, *Stopped*, *lldpd is not installed on this node*, *started outside AnyName (left alone)*, or *started by AnyTime on this host*. The card sits under **General** on the existing General tab.
+- **Neighbor discovery (LLDP)** (`lldp.go`): a **Neighbor discovery** card on Configure ▸ Settings ▸ General with **Run LLDP (lldpd) on every node** (`lldp` in the shared `dns` block, omitted while off so the shared hash of a cluster that never used it is unchanged; **off by default**, because LLDP tells the segment the host's name, OS and addresses). On: every node runs lldpd; off: each node stops the lldpd it started. Beside the box, for the node looked at: **ACTIVE**, *Stopped*, *lldpd is not installed on this node*, *started outside DNSDirector (left alone)*, or *started by NTPDirector on this host*. The card sits under **General** on the existing General tab.
 - **Only an lldpd dnsdir started is ever stopped.** dnsdir marks one with `/etc/lldpd.d/dnsdir.conf` (comments only; lldpd reads that directory as lldpcli commands) when it starts it, and removes the file when it stops it. An lldpd already running without the file is someone else's: left alone, its neighbors still shown. Delete the file to take a running lldpd out of dnsdir's hands.
-- **On a host that also has AnyTime (ntpdir), AnyName decides** (as for the gateways AnyTime piggybacks on): an lldpd ntpdir started is taken over when LLDP is on here (dnsdir adds its marker; ntpdir drops its own within a minute without stopping it), and with LLDP off here ntpdir stops the one it started. Uninstalling dnsdir leaves an lldpd ntpdir also runs.
+- **On a host that also has NTPDirector (ntpdir), DNSDirector decides** (as for the gateways NTPDirector piggybacks on): an lldpd ntpdir started is taken over when LLDP is on here (dnsdir adds its marker; ntpdir drops its own within a minute without stopping it), and with LLDP off here ntpdir stops the one it started. Uninstalling dnsdir leaves an lldpd ntpdir also runs.
 - **Monitor ▸ Node ▸ LLDP neighbors**: for the picked node (not the cluster sum), each interface's switch (name; its description on hover), port (description, or ID), VLANs (*untagged* for the port's own), management address and how long ago it was heard (`1m 10s`). Shown while LLDP is on or lldpd runs; a read error is plain red text in the card.
 - **`GET /api/lldp`** (relayed by the node picker; `proxyPrefixes`), ops `lldp.status` and `lldp.set`, and the MCP read tool **`get_lldp`**.
 - **CLI:** `--lldp` (the setting, lldpd on this node and a neighbor table), `--lldp-enable`, `--lldp-disable` (the shared setting; `--lldp-enable` waits up to 5 s for lldpd to come up before printing).
@@ -1389,7 +1411,7 @@ Not ported (indir-only): the topology Recheck item and the combined filter/searc
 ### Verified
 - `gofmt -l .` (empty), `go build -o /dev/null .`, `go vet ./...`, `go test -race -count=1 ./...`, `CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test ./...`, cross-builds for linux/amd64, arm64, arm, 386 and riscv64 (only the native amd64 build is verified with PAM; the cross-builds use the fail-closed stub). `node --check` on `app.js` and `help.js`. `bash -n` and `shellcheck -x -S warning` on `install.sh` and `uninstall.sh`; `install.sh --dry-run` with fake os-release files for ubuntu, fedora, rocky and arch (each installs `lldpd`); `install_lldpd`'s branches with stubs (present, installed, failed on rhel with the EPEL hint, failed elsewhere); the uninstaller's block against a scratch directory (no marker, own marker, both markers, a file without the header).
 - **New tests:** `TestApplyLLDPStartsAndStopsOnlyItsOwn`, `TestApplyLLDPTakesOverFromNtpdir`, `TestParseLLDPJSON0` (a fixture made from what a real lldpd 1.0.18 answered, plus a second neighbor and VLANs), `TestLLDPStatusAndText`, `TestLLDPSettingSharedAndOmittedWhenOff`, `TestLLDPOverTheAPIAndMCP` (`get_lldp`, `api_get /api/lldp`, `LLDPSet` with its history entry, `edit_config` switching it off); the help tests now expect the General topic and `LLDP_FIELDS`; `apiroutes.go` regenerated.
-- **Live, with real lldpd 1.0.18:** a second lldpd in a network namespace across a veth pair, as a switch named `sw1` with port `GigabitEthernet1/0/7`; the daemon with a `systemctl` shim that starts and stops a real lldpd on the veth (`DNSDIR_SYSTEMCTL`, `DNSDIR_LLDP_DIR`, `DNSDIR_LLDPCLI_ARGS`). `--lldp-enable` started lldpd and wrote the marker, and `--lldp` listed `sw1`, its port and its management address; `--lldp-disable` stopped it and removed the marker; an lldpd started outside was left running both ways; a restart with LLDP on started lldpd by itself. **Both products on one host:** ntpdir with LLDP on, then dnsdir "installed" (its marker directory) with LLDP off: ntpdir stopped its lldpd within a minute; `dnsdir --lldp-enable` started it with dnsdir's marker and `ntpdir --lldp` said *managed by AnyName* and showed the same neighbor; `dnsdir --lldp-disable` stopped it; with dnsdir "removed", ntpdir started it again within a minute.
+- **Live, with real lldpd 1.0.18:** a second lldpd in a network namespace across a veth pair, as a switch named `sw1` with port `GigabitEthernet1/0/7`; the daemon with a `systemctl` shim that starts and stops a real lldpd on the veth (`DNSDIR_SYSTEMCTL`, `DNSDIR_LLDP_DIR`, `DNSDIR_LLDPCLI_ARGS`). `--lldp-enable` started lldpd and wrote the marker, and `--lldp` listed `sw1`, its port and its management address; `--lldp-disable` stopped it and removed the marker; an lldpd started outside was left running both ways; a restart with LLDP on started lldpd by itself. **Both products on one host:** ntpdir with LLDP on, then dnsdir "installed" (its marker directory) with LLDP off: ntpdir stopped its lldpd within a minute; `dnsdir --lldp-enable` started it with dnsdir's marker and `ntpdir --lldp` said *managed by DNSDirector* and showed the same neighbor; `dnsdir --lldp-disable` stopped it; with dnsdir "removed", ntpdir started it again within a minute.
 - Headless Chromium, light and dark, real PAM user: the Neighbor discovery card on the General tab, unticking and ticking it (saved on its own; the state beside it followed), its "?" panel, and the LLDP neighbors card on Monitor ▸ Node listing `sw1`. The PAM user, groups, `/etc/pam.d` files, namespace and veth were removed afterwards.
 
 ### Not verified
@@ -3682,10 +3704,10 @@ Not ported (indir-only): the topology Recheck item and the combined filter/searc
 - The service-name change on a node updated in place (it stays `ddgw.service` until `install.sh` is run), the dry-run families and the Go-download tests of install.sh (not touched), and the GUI in a browser.
 - Renaming the GitHub repository: `get.sh` and the default update repository point at `micush/dnsdir`, which must exist.
 
-## [v366] - 2026-10-12 — The name is written AnyName
+## [v366] - 2026-10-12 — The name is written DNSDirector
 
 ### Changed
-- "Anyname" is now "AnyName" everywhere it is written (the GUI title and text, the help, README, QUICKSTART, the install scripts' messages and the changelog's older entries). Program, file, service and command names (`ddgw`) are unchanged.
+- "Anyname" is now "DNSDirector" everywhere it is written (the GUI title and text, the help, README, QUICKSTART, the install scripts' messages and the changelog's older entries). Program, file, service and command names (`ddgw`) are unchanged.
 
 ### Verified
 - gofmt, build, vet, `go test -race`, CGO-off vet and test, cross-compiles, `node --check`, `bash -n` on get.sh, install.sh and uninstall.sh.
@@ -5106,7 +5128,7 @@ The GUI behaviour above, in any real browser.
 ## [v234] - 2026-10-07 — Troubleshooting bundle
 
 ### Added
-- **Monitor ▸ Log ▸ Troubleshooting bundle** (and `ddgw --tshoot [--all-nodes] [--tshoot-capture] [--tshoot-file F]`): one .tgz with a folder per node holding what is needed to find out why something does not work: the log (newest 20000 lines), the configuration and its saved versions, cluster, gateway, DNS-pool, BGP, anycast, virtual-MAC-test and update state, host numbers for the last hour, `ip addr/link/route (all tables)/rule/neigh`, `/proc/net` ARP and routes, sockets, the ARP/routing sysctl settings, nftables and iptables, FRR's BGP and BFD output and configuration, service status, the AnyName journal, the kernel log tail and system information. `with capture` adds 8 s of ARP and neighbor-discovery capture per gateway interface.
+- **Monitor ▸ Log ▸ Troubleshooting bundle** (and `ddgw --tshoot [--all-nodes] [--tshoot-capture] [--tshoot-file F]`): one .tgz with a folder per node holding what is needed to find out why something does not work: the log (newest 20000 lines), the configuration and its saved versions, cluster, gateway, DNS-pool, BGP, anycast, virtual-MAC-test and update state, host numbers for the last hour, `ip addr/link/route (all tables)/rule/neigh`, `/proc/net` ARP and routes, sockets, the ARP/routing sysctl settings, nftables and iptables, FRR's BGP and BFD output and configuration, service status, the DNSDirector journal, the kernel log tail and system information. `with capture` adds 8 s of ARP and neighbor-discovery capture per gateway interface.
 - The node you are signed in to asks every other node itself (the node picker does not matter), all at once; a node that cannot be reached, or that is on a version without the bundle, has a `NOT-COLLECTED.txt` and a line in the top `README.txt`. One node's part is kept under 3 MB (the cluster channel's limit) by cutting the oldest log lines. Read-only; each use is logged with the user's name.
 - **Secrets are removed before anything is written**: every JSON value whose key is a password, the gateway key, a token, a join code, a private key, a cookie or similar, and the same words in free text (FRR's `password …`, `secret`, `md5`, `community`). Each node's `README.txt` says how many were removed. Other programs' command lines are not collected (the process list has names only). Packet captures and query statistics are not included unless asked for / at all.
 - Tests: redaction of JSON and text, tar round trip (including a path that tries to leave the node's folder), one node's bundle, and a two-node cluster bundle including an unreachable node.
@@ -5219,14 +5241,14 @@ The GUI behaviour above, in any real browser.
 ### Not verified
 - Light theme; a lone node that is off the gateway's subnet (the "not serving" shape), which is covered by the existing node-label test but was not looked at in the browser. `TestClusterLegacyRequestsAreLimitedBeforeTheSignature` is flaky (also on the unmodified v215 tree).
 
-## [v226] - 2026-10-07 — The product is now called AnyName DNS Director
+## [v226] - 2026-10-07 — The product is now called DNSDirector
 
 ### Changed
-- **New product name, "AnyName DNS Director"** (short form "AnyName"), replacing "ddgw" and the tagline "DNS Distributed Gateway" wherever the name is prose a person reads: the browser tab title, the sign-in page, the sidebar header, the no-JavaScript notice, text on the pages and in the help ("?") panels, `README.md`, `QUICKSTART.md` and the messages and comments of `install.sh`, `uninstall.sh` and `get.sh`.
+- **New product name, "DNSDirector"** (short form "DNSDirector"), replacing "ddgw" and the tagline "DNS Distributed Gateway" wherever the name is prose a person reads: the browser tab title, the sign-in page, the sidebar header, the no-JavaScript notice, text on the pages and in the help ("?") panels, `README.md`, `QUICKSTART.md` and the messages and comments of `install.sh`, `uninstall.sh` and `get.sh`.
 - **Not renamed**: the command-line program and every flag (`ddgw --cluster-status`; each "Command line" block in the help), the binary, the `ddgw.service` unit, `ddgw-uninstall`, the `ddgw` group and PAM file, `/var/lib/ddgw` and the other paths, release and download file names (`ddgw_vN.tgz`, `ddgw-capture.tgz`), the repository and `get.sh` URL (`micush/ddgw`), the join-code prefix, the wire protocol, the self-signed certificate's subject, the command-line usage banner and `CLAUDE.md`. Older changelog entries keep the name they were written under.
 
 ### Verified
-- Chromium, dark and light: the tab title, sign-in page and sidebar header read "AnyName DNS Director" (one line in the sidebar). `bash -n` on the three scripts; `install.sh --dry-run` and `--help` print the new name; `gofmt -l .` clean; `go build`; `go vet ./...`; `node --check` on `app.js` and `help.js`; `go test -race -count=1 ./...`; `CGO_ENABLED=0 go vet ./...` and `go test ./...`; cross-compiles for linux/amd64, arm64, arm, 386 and riscv64.
+- Chromium, dark and light: the tab title, sign-in page and sidebar header read "DNSDirector" (one line in the sidebar). `bash -n` on the three scripts; `install.sh --dry-run` and `--help` print the new name; `gofmt -l .` clean; `go build`; `go vet ./...`; `node --check` on `app.js` and `help.js`; `go test -race -count=1 ./...`; `CGO_ENABLED=0 go vet ./...` and `go test ./...`; cross-compiles for linux/amd64, arm64, arm, 386 and riscv64.
 - Every changed line of the README, QUICKSTART, help and page text was read in the diff: only prose changed, no command, flag, path, file or service name.
 
 ### Not verified

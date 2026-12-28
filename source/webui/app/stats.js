@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: the stats page.
+// DNSDirector web GUI: the stats page.
 
 // 2,710,532 -> 2.71M, 100,555,111 -> 100.56M: rounded to two decimals (a trailing 0 dropped), M, B, T from a million up; below a million in full
 const shortCount = (v) => {

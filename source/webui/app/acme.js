@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: the acme page.
+// DNSDirector web GUI: the acme page.
 
 // ── Automatic certificates: Let's Encrypt (or another ACME CA) through an acme-dns CNAME  (CLI: --acme-*) ─────
 // One button: save, get the names from acme-dns, and order as soon as the CNAMEs are in DNS (the primary keeps looking).
@@ -59,7 +59,7 @@ VIEWS.acme = (() => {
         h("div", { class: "toolbar nomargin" }, go, s.enabled ? stop : null),
         v.register_error ? h("div", { class: "notice bad", role: "alert" }, "Could not get the names from the acme-dns server: " + v.register_error) : null),
       haveRecs ? step(2, "Add this to your DNS, once",
-        h("p", { class: "hint" }, waiting ? "Waiting for it: AnyName looks every 30 seconds and orders the certificate as soon as every CNAME is in place." : "Each is a CNAME at whoever hosts your DNS. After this, nothing in your DNS ever changes again."),
+        h("p", { class: "hint" }, waiting ? "Waiting for it: DNSDirector looks every 30 seconds and orders the certificate as soon as every CNAME is in place." : "Each is a CNAME at whoever hosts your DNS. After this, nothing in your DNS ever changes again."),
         h("div", { class: "acme-recs" }, rows)) : null,
       v.last_error ? h("div", { class: "notice bad", role: "alert" }, v.last_error) : null,
       (issued || running || (v.progress && v.progress.length)) ? step(haveRecs ? 3 : 2, "Certificate",

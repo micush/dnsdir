@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: the capture page.
+// DNSDirector web GUI: the capture page.
 
 // ── Capture, Monitor  (CLI: --capture, --capture-interfaces) ────────────────────
 // One node: a tcpdump-like capture on the node picked in the Node menu, shown live and downloadable as a .tgz (one .pcap in it).

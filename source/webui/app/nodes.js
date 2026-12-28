@@ -1,5 +1,5 @@
 "use strict";
-// AnyName web GUI: the nodes page.
+// DNSDirector web GUI: the nodes page.
 
 // Nodes  (CLI: --cluster-status): the cluster's members (the gateway protocol's neighbours are on Gateways)
 VIEWS.nodes = (() => {

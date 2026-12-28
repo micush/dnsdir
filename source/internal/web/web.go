@@ -854,7 +854,7 @@ func (w *WebServer) handleLogin(rw http.ResponseWriter, r *http.Request) {
 		// One message for every cause: don't reveal which part was wrong, which group is needed or
 		// how many attempts are left.
 		core.WriteJSON(rw, http.StatusUnauthorized, map[string]any{"ok": false,
-			"error": "Login failed: wrong username or password, or not authorized."})
+			"error": "Login failed"})
 		return
 	}
 	w.Release(false, keys...)

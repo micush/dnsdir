@@ -106,7 +106,7 @@ func generateSelfSigned() (certPEM, keyPEM []byte, err error) {
 	now := time.Now()
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: "dnsdir", Organization: []string{"dnsdir (DNS Distributed Gateway)"}},
+		Subject:               pkix.Name{CommonName: "dnsdir", Organization: []string{"dnsdir (DNSDirector)"}},
 		NotBefore:             now.Add(-time.Hour),
 		NotAfter:              now.Add(selfSignedValidity),
 		KeyUsage:              x509.KeyUsageDigitalSignature,

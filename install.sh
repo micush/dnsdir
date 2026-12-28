@@ -710,7 +710,7 @@ if have restorecon; then run restorecon -F "$BIN" "$PAM_FILE" "$SHARE" >/dev/nul
 
 # ── systemd unit ─────────────────────────────────────────────────────────────
 UNIT_BODY="[Unit]
-Description=dnsdir - DNS Distributed Gateway
+Description=dnsdir - DNSDirector
 Documentation=file://$SHARE/README.md
 After=network-online.target
 Wants=network-online.target

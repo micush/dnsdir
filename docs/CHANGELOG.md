@@ -1,5 +1,17 @@
 # Changelog
 
+## [v704] - 2026-12-28 — The sign-in box shakes everywhere
+
+### Fixed
+- The sign-in box did not shake after a wrong password in a browser that asks for less motion, as it does when the animations of the desktop are off. It shakes there too.
+
+### Verified
+- `gofmt`, `go vet`, the tests of the main package and of the web server, builds for linux/amd64, arm64, arm, 386 and riscv64, `node --check`, and the sign-in page in Chrome, with and
+  without less motion asked for.
+
+### Not verified
+- Firefox.
+
 ## [v703] - 2026-12-28 — Where the sign-in page says it failed
 
 ### Changed

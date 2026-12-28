@@ -265,9 +265,6 @@ pre.help { margin: 0; padding: 1rem; overflow-x: auto; white-space: pre; line-he
 .login { width: 100%; max-width: 360px; position: relative; }
 .login > .notice { position: absolute; top: 100%; left: 0; right: 0; margin: 0; padding: .75rem 1rem 1rem; }   /* under the box, which stays where it is */
 .login .card { margin: 0; }
-.login .card.shake { animation: login-shake .45s ease-in-out; }
-@keyframes login-shake { 0%, 100% { transform: none; } 12%, 37%, 62% { transform: translateX(-10px); } 25%, 50%, 75% { transform: translateX(10px); } 88% { transform: translateX(-5px); } }
-@media (prefers-reduced-motion: reduce) { .login .card.shake { animation: none; } }
 .login h1 { font-size: 1.4rem; margin-bottom: 1.1rem; }
 .login form { display: grid; gap: .85rem; }
 

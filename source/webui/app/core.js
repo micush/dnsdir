@@ -287,12 +287,9 @@ function showLogin(message) {
       } catch (ex) {
         pass.value = "";
         const d = ex.data || {};
-        if (ex.status === 401 || ex.status === 429) {   // a wrong name or password, not a server that is busy or away
-          const card = form.closest(".card");
-          card.classList.remove("shake");
-          void card.offsetWidth;   // starts it again
-          card.classList.add("shake");
-        }
+        // a wrong name or password, not a server that is busy or away: the box shakes.  From here and not from the style sheet, so that it
+        // does on a system that asks for less motion too.
+        if (ex.status === 401 || ex.status === 429) form.closest(".card").animate([0, -12, 12, -12, 12, -12, 12, -6, 0].map((x) => ({ transform: "translateX(" + x + "px)" })), { duration: 500, easing: "ease-in-out" });
         if (ex.status === 429 && d.retry_after) { lockFor(d.retry_after); return; }
         err.textContent = ex.message;
         err.classList.remove("hidden");

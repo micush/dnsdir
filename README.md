@@ -4,6 +4,29 @@ DNSDirector gives a group of machines one shared DNS address. Clients point at t
 
 ![The Topology page: a gateway, its nodes, an anycast address, upstream servers and the domains each one is tested with](snaps/topology.png)
 
+## Contents
+
+- [Features](#features)
+- [How it works](#how-it-works)
+- [Install, upgrade, uninstall](#install-upgrade-uninstall)
+- [The DNS proxy](#the-dns-proxy)
+- [Topology](#topology)
+- [Anycast addresses and BGP](#anycast-addresses-and-bgp)
+- [Gateway roles, virtual MACs and real-MAC mode](#gateway-roles-virtual-macs-and-real-mac-mode)
+- [The web GUI](#the-web-gui)
+- [Users](#users)
+- [Config history](#config-history)
+- [The GUI certificate](#the-gui-certificate)
+- [The DNS over TLS and HTTPS certificate](#the-dns-over-tls-and-https-certificate)
+- [Automatic certificates (ACME)](#automatic-certificates-acme)
+- [Clustering](#clustering)
+- [Monitoring: statistics, host, capture and log](#monitoring)
+- [Operating a node](#operating-a-node)
+- [Scheduled tasks](#scheduled-tasks)
+- [Upgrading a running cluster](#upgrading-a-running-cluster)
+- [Build from source](#build-from-source)
+- [License](#license)
+
 ## Features
 
 ### Answering DNS
@@ -74,28 +97,6 @@ DNSDirector gives a group of machines one shared DNS address. Clients point at t
 
 - **Read and, if you allow it, change everything the GUI can** over [MCP](https://modelcontextprotocol.io), by address or key, read-only or read-write.
 - **Secrets are never shown** to an assistant, and every change it makes is logged under its name.
-
-## Contents
-
-- [Features](#features)
-- [How it works](#how-it-works)
-- [Install, upgrade, uninstall](#install-upgrade-uninstall)
-- [The DNS proxy](#the-dns-proxy)
-- [Topology](#topology)
-- [Anycast addresses and BGP](#anycast-addresses-and-bgp)
-- [Gateway roles, virtual MACs and real-MAC mode](#gateway-roles-virtual-macs-and-real-mac-mode)
-- [The web GUI](#the-web-gui)
-- [Users](#users)
-- [Config history](#config-history)
-- [The GUI certificate](#the-gui-certificate)
-- [The DNS over TLS and HTTPS certificate](#the-dns-over-tls-and-https-certificate)
-- [Automatic certificates (ACME)](#automatic-certificates-acme)
-- [Clustering](#clustering)
-- [Monitoring: statistics, host, capture and log](#monitoring)
-- [Operating a node](#operating-a-node)
-- [Upgrading a running cluster](#upgrading-a-running-cluster)
-- [Build from source](#build-from-source)
-- [License](#license)
 
 ## How it works
 

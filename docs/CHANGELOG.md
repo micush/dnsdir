@@ -1,5 +1,13 @@
 # Changelog
 
+## [v706] - 2026-12-29 — Contents first in the README
+
+### Changed
+- README: the table of contents comes right after the introduction, before **Features**, and lists every section.
+
+### Verified
+- The order and the links of the table of contents, and the build for linux/amd64. No code changed.
+
 ## [v705] - 2026-12-29 — A list of the features in the README
 
 ### Added

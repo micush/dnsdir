@@ -1,5 +1,16 @@
 # Changelog
 
+## [v705] - 2026-12-29 — A list of the features in the README
+
+### Added
+- README: a **Features** section near the top, with everything DNSDirector does in short lines, grouped, with links to the details.
+
+### Changed
+- The short *What you get* list of the introduction is part of the new section.
+
+### Verified
+- The features against the program's menus, settings, alert rules, MCP tools and help; every link inside the README; `gofmt`, `go vet`, `go test ./...` and the builds for linux/amd64 and arm64. No code changed.
+
 ## [v704] - 2026-12-28 — The sign-in box shakes everywhere
 
 ### Fixed

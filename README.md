@@ -2,19 +2,82 @@
 
 DNSDirector gives a group of machines one shared DNS address. Clients point at that address, called a **gateway**, and every node answers it. The nodes agree among themselves, over a small multicast or unicast protocol, who owns which share of the traffic, so a node can fail or restart without clients noticing.
 
-What you get:
-
-- **One shared address, answered by every node.** Clients are spread across the nodes, and the address survives the loss of any of them.
-- **A caching DNS proxy on each node.** It sends every query to the fastest healthy upstream server, spreads load across servers of similar speed, fails over when one goes down, and answers over UDP, TCP, DNS over TLS and DNS over HTTPS.
-- **Policy-Based Resolution.** Send some clients or some names to different servers, answer a name yourself, block it, or ask for a different name instead.
-- **Per-client rate limiting** and a list of the clients that may use the proxy.
-- **Anycast addresses over BGP or OSPF.** Gateways can announce extra addresses to your routers through FRR, and withdraw them when no upstream server is healthy.
-- **A web GUI and a command line** that manage the whole cluster. Draw gateways, servers and domains on a topology page, watch live statistics, and keep shared settings, config versions, certificates and software updates in step across all your nodes.
-
 ![The Topology page: a gateway, its nodes, an anycast address, upstream servers and the domains each one is tested with](snaps/topology.png)
+
+## Features
+
+### Answering DNS
+
+- **Plain DNS, DNS over TLS and DNS over HTTPS**, from clients and to upstream servers. See [How clients and servers talk](#how-clients-and-servers-talk).
+- **The fastest healthy server** gets the query, servers of similar speed share the load, and a server that fails is left out. See [Choosing an upstream server](#choosing-an-upstream-server).
+- **Health checks** with names of your own, per server. See [Per-server probe domains and reloading](#per-server-probe-domains-and-reloading).
+- **[Fallback servers](#fallback-servers)** for when no normal server is in service.
+- **[Answer cache](#the-answer-cache)** with optional prefetch, filled from another node after a restart. You can look inside it and delete or add an answer.
+- **[Client subnet](#client-subnet-ecs)** (ECS), so content networks answer for the client's network.
+
+### Deciding who gets what
+
+- **[Policy-Based Resolution](#policy-based-resolution)**: by client and name, use other servers, answer yourself, block, or ask for another name.
+- **[Conditional forwarding](#conditional-forwarding)**: internal zones go only to the servers that know them.
+- **[Block lists](#block-lists)**: well-known lists or your own, updated by each node.
+- **[Sort list](#sort-list)**: the nearest addresses first, by client network.
+- **[Family filter](#family-filter)**: leave IPv4 or IPv6 out of a client's answers.
+- **[Fast Lane](#fast-lane)**: answer with the address that responds fastest.
+- **[Dynamic updates](#dynamic-dns-updates-rfc-2136)** passed on to the zone's primary server.
+
+### Protection
+
+- **Allowed clients**, and rate limits per client, per network and per domain. See [Client rate limiting](#client-rate-limiting).
+- **[Amplification protection](#amplification-protection)** for resolvers that face the internet.
+- **[Automatic certificates](#automatic-certificates-acme)** (ACME) for DNS over TLS and HTTPS.
+
+### Statistics and graphs
+
+- **30 days of [statistics](#statistics)**: clients, names, record types, failures and answer times, for one node or the cluster.
+- **Act from the list**: block, limit, ping, look up or scan a client or a name.
+- **Graphs** of latency and loss for every server and probe domain.
+
+### Alerts and webhook
+
+- **[Alerts](#alerts)** for servers, fallbacks, listeners, gateways, many failed queries, no queries at all, certificates, backups, CPU, memory and disk.
+- **Webhook**, acknowledge, silence, and repeats while an alert is open.
+
+### High availability
+
+- **One shared address** (IPv4, IPv6 or both) served by every node, so clients keep the same address when a node fails or restarts. See [How it works](#how-it-works).
+- **Load spread over the nodes**, with virtual MAC addresses or the nodes' own. Nodes find each other by multicast or a unicast list.
+- **Anycast addresses** announced over BGP (with BFD) or OSPF, and withdrawn by a node that cannot answer. See [Anycast addresses and BGP](#anycast-addresses-and-bgp).
+- **Pause a node** for maintenance; the others take over first.
+
+### Running the cluster
+
+- **Managed from any node**: shared settings and certificates are copied to all of them. See [Clustering](#clustering).
+- **Automatic failover** of the primary role with three or more members.
+- **Updates one node at a time**, uploaded or fetched from GitHub. The first node has to run well before the rest follow, and a failed update is rolled back.
+- **Configuration history**: every change is saved, and can be compared, restored and downloaded.
+- **Scheduler** for backups, pauses, restarts, updates and commands of your own.
+- **Backups of the nodes** over SFTP, to your servers or to each other.
+- **DNS registration** of the nodes and gateways by signed dynamic updates.
+
+### Managing it
+
+- **[Web GUI](#the-web-gui)** on every node, and on the shared addresses for the callers you list, in light, dark or automatic colours, with help for every page and field.
+- **Command line** for the same jobs.
+- **Sign-in** with system accounts, LDAP or Active Directory, Google, Microsoft or any OpenID Connect provider, with read-only accounts and a lockout after failed attempts. See [Users](#users).
+- **Certificates**: install your own, create a request, or start with the self-signed one.
+- **Node charts, packet capture and log**: on one node or the whole cluster. Captures open in Wireshark.
+- **Network tools** in the right-click menus: ping, traceroute, lookup, scan and whois.
+- **Monitoring by others**: Prometheus metrics, SNMP, syslog forwarding and LLDP.
+- **Troubleshooting bundle** in one download.
+
+### AI assistants (MCP)
+
+- **Read and, if you allow it, change everything the GUI can** over [MCP](https://modelcontextprotocol.io), by address or key, read-only or read-write.
+- **Secrets are never shown** to an assistant, and every change it makes is logged under its name.
 
 ## Contents
 
+- [Features](#features)
 - [How it works](#how-it-works)
 - [Install, upgrade, uninstall](#install-upgrade-uninstall)
 - [The DNS proxy](#the-dns-proxy)
